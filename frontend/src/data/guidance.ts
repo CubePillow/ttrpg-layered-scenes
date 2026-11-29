@@ -24,7 +24,7 @@ export const GUIDANCE = {
     choose: 'Vote: which picture fits your story best? Click it to use it.',
   },
   layers: {
-    name: 'Name the objects you want to move, from back to front, then split.',
+    name: 'Check the objects taken from your story, add or remove any, then split.',
     splitting: 'Cutting the picture into objects. This takes about a minute.',
     arrange:
       'Take turns: move, hide or repaint objects until the scene fits your story.',

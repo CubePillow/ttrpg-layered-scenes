@@ -1,8 +1,19 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import PixelScene from '../components/pixel-scene/PixelScene'
-import { ActSteps, Button, Eyebrow, GuideHint, MusicToggle, Panel, SectionTitle, TextInput } from '../components/ui'
+import {
+  ActSteps,
+  Button,
+  Chip,
+  Eyebrow,
+  GuideHint,
+  MusicToggle,
+  Panel,
+  SectionTitle,
+  TextInput,
+} from '../components/ui'
 import { GUIDANCE } from '../data/guidance'
 import { roman } from '../data/roman'
+import { suggestObjects, withObject } from '../data/objectNames'
 import { editLayer, pixelize, splitImage } from '../api/images'
 import { pictureData, storePicture } from '../api/pictures'
 import { clearPicked, loadPicked, type PickedPicture } from '../data/picked'
@@ -11,6 +22,8 @@ import { editStory, splitStory, storyText, type StoryPiece } from '../data/story
 import styles from './LayersPage.module.css'
 
 const MAX_OBJECTS = 8
+/** How many of the suggested objects are filled in by themselves; the rest are offered as chips */
+const PREFILLED_OBJECTS = 4
 /** The smallest a layer can be made, as a share of the picture's width */
 const MIN_SIZE = 0.04
 
@@ -173,7 +186,11 @@ export default function LayersPage() {
   /** An act drawn earlier can only be arranged again: its layers move and resize, nothing is redrawn or removed */
   const arrangeOnly = openAct !== null && save !== null && openAct < (save.play?.act ?? 1)
   /** The objects to cut out, comma separated, back to front, as in the prototype */
-  const [namesText, setNamesText] = useState('')
+  const [namesText, setNamesText] = useState(() =>
+    picked ? suggestObjects(picked.prompt, PREFILLED_OBJECTS).join(', ') : '',
+  )
+  /** Set once the act's text has been read for suggestions, so what anyone typed is never overwritten later */
+  const suggested = useRef(picked !== null)
   const names = [
     ...new Set(
       namesText
@@ -182,6 +199,8 @@ export default function LayersPage() {
         .filter(Boolean),
     ),
   ]
+  /** What the act's text says the picture holds, back to front (issue #28) */
+  const suggestions = picked ? suggestObjects(picked.prompt, MAX_OBJECTS) : []
   const [layers, setLayers] = useState<StageLayer[]>([])
   const [selected, setSelected] = useState<number | null>(null)
   const [splitting, setSplitting] = useState(false)
@@ -223,6 +242,13 @@ export default function LayersPage() {
       }
     })
   }, [id, openAct])
+
+  // The picture can also arrive later (an act opened again): read its text for suggestions once
+  useEffect(() => {
+    if (!picked || suggested.current) return
+    suggested.current = true
+    setNamesText((typed) => typed || suggestObjects(picked.prompt, PREFILLED_OBJECTS).join(', '))
+  }, [picked])
 
   const pixelStyle = save?.setup.style === 'pixel'
   const drawLink = id ? `/draw?save=${encodeURIComponent(id)}` : '/saves'
@@ -596,6 +622,31 @@ export default function LayersPage() {
                       ? `At most ${MAX_OBJECTS} objects at once`
                       : `${names.length} object${names.length === 1 ? '' : 's'} + the background`}
                   </span>
+                  {suggestions.length > 0 && (
+                    <>
+                      <span className={styles.sideTitle}>From your story</span>
+                      <div className={styles.suggestions}>
+                        {suggestions.map((word) => (
+                          <Chip
+                            key={word}
+                            selected={names.includes(word)}
+                            disabled={splitting}
+                            title={names.includes(word) ? `Leave out the ${word}` : `Also cut out the ${word}`}
+                            onClick={() =>
+                              setNamesText(
+                                (names.includes(word)
+                                  ? names.filter((name) => name !== word)
+                                  : withObject(names, word, suggestions)
+                                ).join(', '),
+                              )
+                            }
+                          >
+                            {word}
+                          </Chip>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
               <footer className={styles.footer}>
