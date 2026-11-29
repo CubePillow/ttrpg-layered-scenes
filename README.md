@@ -27,8 +27,81 @@ Start with [docs/handoff.md](docs/handoff.md) for the project, the evidence and 
 
 ## Requirements
 
-- [Node.js](https://nodejs.org) 20 or newer
-- [Python](https://python.org) 3.11 or newer
+- [Node.js](https://nodejs.org) 20.19 or newer (22.12+ also works); Vite 8 refuses older versions
+- [Python](https://python.org) **3.12 or newer**: the pinned `numpy==2.5.4` does not install on Python 3.11 (`No matching distribution found for numpy==2.5.4`)
+
+On a Mac, follow [Quick start on macOS](#quick-start-on-macos) instead of the Setup steps below.
+
+## Quick start on macOS
+
+Tested on macOS with Homebrew, Python 3.13 and Node.js 26. All commands run in Terminal (zsh). The Python environment `.venv` lives in the repository folder, next to `backend/` and `frontend/`, and Git ignores it.
+
+**Once**
+
+```bash
+# 1. Tools. On a Mac the plain `python3` is often an older version (check: python3 --version),
+#    so the commands below name python3.13 on purpose. There is no `python` command until .venv is active.
+brew install python@3.13 node
+
+# 2. The code
+git clone https://github.com/CubePillow/ttrpg-layered-scenes.git
+cd ttrpg-layered-scenes
+
+# 3. Backend packages, in their own environment
+python3.13 -m venv .venv
+source .venv/bin/activate
+pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+
+# 4. Settings: then open backend/.env and put your Gemini key in it (step 5 below; optional)
+cp backend/.env.example backend/.env
+
+# 5. Frontend packages
+cd frontend && npm install && cd ..
+```
+
+Save your Kaggle token as in [step 4](#4-connect-to-kaggle) (the macOS / Linux commands), if you want pictures drawn.
+
+**Every time: two Terminal windows**
+
+Terminal 1, the backend (http://localhost:8000):
+
+```bash
+cd ttrpg-layered-scenes          # the folder you cloned into
+source .venv/bin/activate
+cd backend
+uvicorn main:app --reload
+# Without starting a Kaggle GPU session (no pictures, no quota used):
+# KAGGLE_AUTO_CONNECT=0 uvicorn main:app --reload
+```
+
+Terminal 2, the frontend (http://localhost:5173):
+
+```bash
+cd ttrpg-layered-scenes/frontend
+npm run dev
+```
+
+Open http://localhost:5173. Stop either one with `Ctrl+C` in its window.
+
+**Tests**
+
+```bash
+source .venv/bin/activate
+cd backend && python -m pytest && cd ..
+cd frontend && npm test && npm run build && cd ..
+```
+
+**If something goes wrong**
+
+| Message | What to do |
+|---|---|
+| `zsh: command not found: python` | Create the environment with `python3.13 -m venv .venv`; after `source .venv/bin/activate`, `python` works |
+| `No matching distribution found for numpy==2.5.4` | The environment was made with Python 3.11 or older. Run `rm -rf .venv && python3.13 -m venv .venv`, then install again |
+| `zsh: command not found: uvicorn` or `No module named 'fastapi'` / `'dotenv'` / `'google'` | The environment is not active: `source .venv/bin/activate` (once per Terminal window), and after a pull install again with `pip install -r backend/requirements.txt` |
+| `[Errno 48] Address already in use` or `Port 5173 is in use` | The server is still running in another window: stop it with `Ctrl+C` there, or run `lsof -ti tcp:8000 \| xargs kill` (`tcp:5173` for the frontend) |
+| Vite stops with a message about the Node.js version | `brew upgrade node` (check: `node --version`) |
+| `Backend offline` in the page | Terminal 1 is not running, or stopped with an error: read its last lines |
+| `AI summaries are not set up` | Put `GEMINI_API_KEY=...` in `backend/.env` (no quotes needed) and restart the backend |
 
 ## Setup
 
@@ -51,7 +124,7 @@ Open http://localhost:5173
 
 ### 3. Backend (FastAPI) – in a second terminal
 
-Save your Kaggle token first ([step 4](#4-connect-to-kaggle)), because the backend connects to Kaggle as soon as it starts.
+Save your Kaggle token first ([step 4](#4-connect-to-kaggle)), because the backend connects to Kaggle as soon as it starts. These are the Windows commands; on a Mac see [Quick start on macOS](#quick-start-on-macos). Use Python 3.12 or newer (`py -3.13 -m venv .venv` picks a version on Windows).
 
 ```bash
 cd backend
@@ -135,6 +208,7 @@ KAGGLE_AUTO_CONNECT=0 uvicorn main:app --reload           # macOS / Linux
 | `POST /api/images/from-sketch` | Generate a picture from a sketch and text | SDXL-Turbo |
 | `POST /api/images/split` | Split a picture into layers | Qwen-Image-2.1 |
 | `POST /api/layers/edit` | Edit one layer with text | Qwen-Image-2.1 |
+| `POST /api/prompts/summarize` | Combine the players' contributions into one picture prompt, with any disagreements | Gemini 3.5 Flash-Lite (needs `GEMINI_API_KEY`, see step 5) |
 | `POST /pixelize` | Give all layers the same pixel grid and colour palette | – |
 | `GET /api/games` | Get all games | – |
 | `GET /api/games/{id}` | Get one game and its players | – |
@@ -156,6 +230,39 @@ The image endpoints return `503` until the connection reaches 100%. Try them at 
 | `Backend offline` | Start the backend (step 3) |
 | Stays on `starting` for more than 25 minutes, or `failed` | Open your notebook `profile-studio-serve` at https://www.kaggle.com/code and read its log |
 
+### 5. AI prompt summary (optional, free)
+
+On the story page, **Summarize with AI** turns what every player wrote in the current act into one prompt for the picture model; the gamemaster's direction and the end of the earlier acts go along as context. The players then read each contribution in their hero's colour, settle any disagreements (for example a red against a blue dragon), edit the prompt freely and press **Use this prompt and draw**. The drawing page then draws the act from that prompt, after the fixed look (`BASE_LOOK`) and before any repaints, instead of from the act's last words. Changing the act's text afterwards goes back to drawing from the text until the players summarize again. The prompt is kept in the save, per act.
+
+It uses Google's **Gemini 3.5 Flash-Lite** (`gemini-3.5-flash-lite`), which is free of charge on the Gemini API free tier. No billing account is needed; a free key cannot cause charges.
+
+1. Sign in at https://aistudio.google.com/apikey and press **Create API key**.
+2. Put it in `backend/.env` (copy `backend/.env.example` first; `.env` is ignored by Git):
+
+   ```bash
+   GEMINI_API_KEY=your-key
+   ```
+
+3. Restart the backend.
+
+The key stays on the backend; the browser never sees it. Without a key the button says that AI summaries are not set up, and the rest of the game works as before.
+
+Gemini's free models are often overloaded for a moment (`503 UNAVAILABLE`) or slow (`504 DEADLINE_EXCEEDED`), each model on its own. So the backend never waits more than 10 s for one try (the shortest wait Gemini accepts): when a model is busy, slow or out of its free limit, it asks the next free model (`gemini-3.1-flash-lite`, then `gemini-3.5-flash`), and tries busy models again after a short pause while time is left. After 5 s the page tells the players that Gemini is busy and it is still trying. All tries together take at most 30 s. The backend terminal shows each try with `[prompts]`.
+
+Optional settings in `backend/.env`: `GEMINI_MODEL` (the first model), `GEMINI_FALLBACK_MODELS` (comma-separated, empty for none) and `GEMINI_TIMEOUT_SECONDS` (the longest wait, default 30).
+
+Free tier limits: a few requests per minute and a daily cap per Google Cloud project (see https://aistudio.google.com/rate-limit). When they are used up the page says to wait a minute. On the free tier Google may use the text sent to improve its products, so players should not write anything private in the story.
+
+## Tests
+
+```bash
+pip install -r backend/requirements-dev.txt   # once, in the active Python environment (pytest)
+cd backend && python -m pytest                # API tests; Gemini and Kaggle are replaced by stand-ins
+cd frontend && npm test                       # page tests with a stand-in backend
+```
+
+Opt-in tests that use real services: `python -m pytest -m gemini -s` makes one real Gemini request with your `GEMINI_API_KEY` (one request of the free daily quota); `python -m pytest -m real -s` uses a Kaggle GPU session and your weekly quota.
+
 ## Project structure
 
 ```
@@ -166,6 +273,7 @@ ttrpg-layered-scenes/
 │   ├── main.py
 │   ├── kaggle_connection.py   Connects to the Kaggle GPU session
 │   ├── model_api.py           Generate, split and edit images
+│   ├── prompt_summary.py      Summarize the players' contributions with Gemini
 │   ├── tests/
 │   ├── requirements.txt
 │   └── .env.example

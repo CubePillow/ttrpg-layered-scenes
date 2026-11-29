@@ -25,3 +25,11 @@ export function scenePrompt(pieces: StoryPiece[], from: number) {
   const text = pieces.map((p) => p.text).join('')
   return promptFor(text.slice(from).trim() || text.slice(-400))
 }
+
+/**
+ * The look, the players' confirmed AI prompt (aiPrompt.ts), then any repaints. The summary is short already and
+ * describes the whole act, so it is used whole instead of the act's last words.
+ */
+export function promptFromSummary(summary: string, extras: string[] = []) {
+  return [`${BASE_LOOK}. ${summary.trim()}`, ...extras].join(', ')
+}

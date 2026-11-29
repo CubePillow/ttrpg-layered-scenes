@@ -312,3 +312,14 @@
   font-size: 0.75rem;
   color: #6b4a24;
 }
+
+/* The AI prompt the players confirmed, drawn after the fixed look */
+.aiPrompt {
+  margin: 0;
+  padding: 8px 10px;
+  border: 2px solid rgba(90, 55, 20, 0.35);
+  border-left-width: 4px;
+  background: rgba(255, 255, 255, 0.35);
+  color: #3d2a12;
+  font: 0.95rem/1.5 system-ui, sans-serif;
+}

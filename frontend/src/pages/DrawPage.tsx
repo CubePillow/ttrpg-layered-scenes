@@ -5,7 +5,8 @@ import { roman } from '../data/roman'
 import { generateImage, pixelize, randomSeed } from '../api/images'
 import { actStart, loadSave, storeSave, type Save } from '../data/saves'
 import { keepPicked } from '../data/picked'
-import { BASE_LOOK, promptFor } from '../data/scenePrompt'
+import { BASE_LOOK, promptFor, promptFromSummary } from '../data/scenePrompt'
+import { confirmedPrompt, promptPage } from '../data/aiPrompt'
 import { editStory, splitStory, storyText } from '../data/story'
 import styles from './DrawPage.module.css'
 
@@ -44,7 +45,9 @@ export default function DrawPage() {
         ...(l.edits ?? []).map((e) => `${l.name}: ${e}`),
         ...(l.removed ?? []).map((name) => `${name}: removed`),
       ]) ?? []
-  const prompt = promptFor(actText, extras)
+  /** The AI prompt the players confirmed for this act; it is dropped when the act's text changes after it */
+  const aiPrompt = save ? confirmedPrompt(save) : null
+  const prompt = aiPrompt ? promptFromSummary(aiPrompt, extras) : promptFor(actText, extras)
 
   useEffect(() => {
     if (!id) return
@@ -152,8 +155,18 @@ export default function DrawPage() {
                 <p className={styles.fixed} title="The look every picture is drawn in; it splits cleanly into layers">
                   <span aria-hidden="true">🔒</span> {BASE_LOOK}
                 </p>
+                {aiPrompt && (
+                  <>
+                    <p className={styles.aiPrompt}>✦ {aiPrompt}</p>
+                    <p className={styles.small}>
+                      The AI prompt your party confirmed.{' '}
+                      <a href={id ? promptPage(id) : '/saves'}>Edit it</a>
+                    </p>
+                  </>
+                )}
                 <label htmlFor="act-text" className={styles.small}>
-                  Act {roman(act)}'s text. Changing it here changes the story too.
+                  Act {roman(act)}'s text. Changing it here changes the story too
+                  {aiPrompt ? ', and draws from the text instead of the AI prompt.' : '.'}
                 </label>
                 <textarea
                   id="act-text"

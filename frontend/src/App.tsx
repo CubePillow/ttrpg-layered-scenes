@@ -5,6 +5,7 @@ import HomePage from './pages/HomePage'
 import LayersPage from './pages/LayersPage'
 import PartySetupPage from './pages/PartySetupPage'
 import SavesPage from './pages/SavesPage'
+import ScenePromptPage from './pages/ScenePromptPage'
 import StoryPage from './pages/StoryPage'
 
 /** Top-level component. Replace the address check with a router when there are more pages. */
@@ -23,6 +24,8 @@ export default function App() {
     page = <LayersPage />
   } else if (path === '/draw') {
     page = <DrawPage />
+  } else if (path === '/story/prompt') {
+    page = <ScenePromptPage />
   } else if (path === '/story') {
     page = <StoryPage />
   } else {
