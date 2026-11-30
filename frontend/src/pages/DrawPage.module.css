@@ -312,3 +312,42 @@
   font-size: 0.75rem;
   color: #6b4a24;
 }
+
+/* What the painter draws from: two tabs on the parchment, the chosen one pressed in */
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.sourcesLabel {
+  font-size: 0.75rem;
+  color: #6b4a24;
+}
+
+.source {
+  padding: 5px 12px;
+  border: 2px solid rgba(90, 55, 20, 0.45);
+  background: rgba(255, 248, 226, 0.35);
+  color: #5a3714;
+  font: 0.85rem var(--body);
+  cursor: pointer;
+}
+
+.source:hover:not(:disabled) {
+  background: rgba(255, 248, 226, 0.75);
+}
+
+.source[aria-checked='true'] {
+  border-color: #6b4a24;
+  background: #6b4a24;
+  color: #fff3d6;
+  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.25);
+}
+
+.source:disabled {
+  cursor: default;
+  opacity: 0.6;
+}

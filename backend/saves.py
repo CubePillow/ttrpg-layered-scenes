@@ -17,6 +17,12 @@ A save is a JSON object in layers, so later parts of the game add to it without 
           "number", "prompt", "seed", "pictureId",   # the picked picture, as the model drew it
           "layers": [{"name", "pictureId", "dx", "dy", "scale", "hidden", "edits", "removed"}, ...]  # split layers, back to front,
         }, ...]                                      #   and how far each was moved and resized from where it was cut
+        "scenePrompt": null | {                      # the AI summary of the act (drawing page)
+          "act",                                     #   the act it was made for
+          "source": [{"heroId", "text"}, ...],       #   that act's story pieces it was made from
+          "generated", "text",                       #   the AI's prompt, and the prompt as the players edited it
+          "conflicts": [...], "model", "selected"    #   disagreements to resolve; selected = drawn instead of the text
+        },
       }
     }
 

@@ -6,7 +6,10 @@ import { roman } from '../data/roman'
 import { generateImage, pixelize, randomSeed } from '../api/images'
 import { actStart, loadSave, storeSave, type Save } from '../data/saves'
 import { keepPicked } from '../data/picked'
-import { BASE_LOOK, promptFor } from '../data/scenePrompt'
+import { BASE_LOOK, promptFor, promptFromSummary } from '../data/scenePrompt'
+import { actPieces, isStale, promptOfAct, summarizeAct, withSummary } from '../data/aiPrompt'
+import { useTakingLong } from '../data/useTakingLong'
+import AiSummary from '../components/draw/AiSummary'
 import { editStory, splitStory, storyText } from '../data/story'
 import styles from './DrawPage.module.css'
 
@@ -20,9 +23,13 @@ const wordCount = (text: string) => text.split(/\s+/).filter(Boolean).length
 /** `image` is the plain picture the model drew, which is what gets split; `pixel` is how a pixel-art story shows it */
 type Candidate = { seed: number; image: string | null; pixel?: string }
 
+/** What the painter reads after the fixed look: the AI's summary of the act, or the act's own text */
+type Source = 'ai' | 'text'
+
 /**
- * Drawing the act: shows the prompt the picture model is given (built from the story, and open to changes),
- * then draws three versions from consecutive seeds, like the prototype, to pick one from.
+ * Drawing the act: the players choose what the painter reads, the AI's summary of the act or the act's own text,
+ * and can change either right here. Then three versions are drawn from consecutive seeds, like the prototype,
+ * to pick one from.
  */
 export default function DrawPage() {
   const id = saveId()
@@ -33,6 +40,12 @@ export default function DrawPage() {
   const [candidates, setCandidates] = useState<Candidate[]>([])
   const [drawing, setDrawing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** What is drawn. A new act starts on the AI summary, so the table summarizes first; the text is one click away */
+  const [source, setSource] = useState<Source>('ai')
+  const [summarizing, setSummarizing] = useState(false)
+  const [summaryError, setSummaryError] = useState<string | null>(null)
+  const takingLong = useTakingLong(summarizing)
+  const busy = useRef(false)
 
   const pixelStyle = save?.setup.style === 'pixel'
   const act = save?.play?.act ?? 1
@@ -45,31 +58,57 @@ export default function DrawPage() {
         ...(l.edits ?? []).map((e) => `${l.name}: ${e}`),
         ...(l.removed ?? []).map((name) => `${name}: removed`),
       ]) ?? []
-  const prompt = promptFor(actText, extras)
+  const summary = save ? promptOfAct(save) : null
+  /** The prompt the painter gets; null while the AI summary is chosen but not made yet */
+  const prompt =
+    source === 'ai'
+      ? summary?.text.trim()
+        ? promptFromSummary(summary.text, extras)
+        : null
+      : promptFor(actText, extras)
+
+  /** The newest save, with every change in it, and the timer that keeps it on the backend */
+  const latest = useRef<Save | null>(null)
+  const keepTimer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
     if (!id) return
     loadSave(id).then((loaded) => {
       if (!loaded) return setMissing(true)
+      latest.current = loaded
       setSave(loaded)
       setActText(storyText(loaded.play?.story ?? []).slice(actStart(loaded.play, loaded.play?.act ?? 1)))
+      const made = promptOfAct(loaded)
+      setSource(made && !made.selected ? 'text' : 'ai')
     })
   }, [id])
 
-  /** Writes the changed act text into the story a moment after the last change */
-  const keepTimer = useRef<number | undefined>(undefined)
-  const changeText = (text: string) => {
-    setActText(text)
-    if (!id || !save) return
+  /**
+   * Every change goes into the newest save at once and is kept a moment after the last one, so a change to the
+   * act's text and one to the summary never overwrite each other.
+   */
+  const update = (change: (current: Save) => Save, delay = 600) => {
+    if (!id || !latest.current) return
+    const next = change(latest.current)
+    latest.current = next
+    setSave(next)
     window.clearTimeout(keepTimer.current)
     keepTimer.current = window.setTimeout(() => {
-      const play = save.play ?? {}
-      const { earlier, current } = splitStory(play.story ?? [], start)
+      storeSave(id, next).catch(() => setError('The changes could not be kept. Is the backend running?'))
+    }, delay)
+  }
+
+  /** The act's text, changed here: the story changes too */
+  const changeText = (text: string) => {
+    setActText(text)
+    update((current) => {
+      const play = current.play ?? {}
+      const { earlier, current: inAct } = splitStory(play.story ?? [], start)
       // New words count for whoever wrote last in this act
-      const writer = current.at(-1)?.heroId ?? save.setup.party[0]?.id ?? ''
-      const story = [...earlier, ...editStory(current, text, writer)]
-      const next: Save = {
-        ...save,
+      const writer = inAct.at(-1)?.heroId ?? current.setup.party[0]?.id ?? ''
+      const story = [...earlier, ...editStory(inAct, text, writer)]
+      return {
+        ...current,
         play: {
           ...play,
           story,
@@ -77,14 +116,46 @@ export default function DrawPage() {
           acts: play.acts?.map((a) => (a.number === act ? { ...a, to: storyText(story).length } : a)),
         },
       }
-      setSave(next)
-      storeSave(id, next).catch(() => setError('The text could not be kept. Is the backend running?'))
-    }, 600)
+    })
   }
+
+  /** Chooses what the painter reads. Both versions are kept, so the players can switch back and forth */
+  const choose = (next: Source) => {
+    setSource(next)
+    update((current) => {
+      const made = promptOfAct(current)
+      return made ? withSummary(current, { ...made, selected: next === 'ai' }) : current
+    }, 0)
+  }
+
+  /** Asks the AI for a summary of the act as it is now, one request at a time */
+  const summarize = async () => {
+    if (!latest.current || busy.current) return
+    busy.current = true
+    setSummarizing(true)
+    setSummaryError(null)
+    try {
+      const made = await summarizeAct(latest.current)
+      update((current) => withSummary(current, made), 0)
+      setSource('ai')
+    } catch (failure) {
+      setSummaryError(failure instanceof Error ? failure.message : 'The AI summary failed. Please try again.')
+    } finally {
+      busy.current = false
+      setSummarizing(false)
+    }
+  }
+
+  /** The players' own changes to the summary */
+  const editSummary = (text: string) =>
+    update((current) => {
+      const made = promptOfAct(current)
+      return made ? withSummary(current, { ...made, text, selected: true }) : current
+    })
 
   const draw = async () => {
     const text = prompt
-    if (!actText.trim() || drawing) return
+    if (!text || !actText.trim() || drawing) return
     const first = randomSeed()
     setError(null)
     setDrawing(true)
@@ -107,14 +178,14 @@ export default function DrawPage() {
 
   /** Picking a version opens the layers page with it */
   const pick = (c: Candidate) => {
-    if (!id || !c.image) return
+    if (!id || !c.image || !prompt) return
     if (!keepPicked(id, { image: c.image, pixel: c.pixel, prompt, seed: c.seed })) {
       return setError('The picture could not be kept in this browser tab. Try again.')
     }
     window.location.assign(`/layers?save=${encodeURIComponent(id)}`)
   }
 
-  const words = wordCount(prompt)
+  const words = wordCount(prompt ?? '')
   const storyLink = id ? `/story?save=${encodeURIComponent(id)}` : '/saves'
 
   return (
@@ -160,30 +231,76 @@ export default function DrawPage() {
                 <p className={styles.fixed} title="The look every picture is drawn in; it splits cleanly into layers">
                   <span aria-hidden="true">🔒</span> {BASE_LOOK}
                 </p>
-                <label htmlFor="act-text" className={styles.small}>
-                  Act {roman(act)}'s text. Changing it here changes the story too.
-                </label>
-                <textarea
-                  id="act-text"
-                  className={styles.prompt}
-                  value={actText}
-                  rows={4}
-                  maxLength={4000}
-                  disabled={drawing}
-                  onChange={(e) => changeText(e.target.value)}
-                />
-                {extras.length > 0 && <p className={styles.small}>Repaints, added at the end: {extras.join(', ')}</p>}
-                <div className={styles.promptFoot}>
-                  <span className={words > PROMPT_WORDS ? styles.tooLong : undefined}>
-                    {words} words in all
-                    {words > PROMPT_WORDS && ` · the model only reads about the first ${PROMPT_WORDS}`}
-                  </span>
+                <div className={styles.sources} role="radiogroup" aria-label="Draw from">
+                  <span className={styles.sourcesLabel}>then draw from</span>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={source === 'ai'}
+                    className={styles.source}
+                    disabled={drawing}
+                    onClick={() => choose('ai')}
+                  >
+                    ✦ AI summary
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={source === 'text'}
+                    className={styles.source}
+                    disabled={drawing}
+                    onClick={() => choose('text')}
+                  >
+                    Act {roman(act)}&apos;s text
+                  </button>
                 </div>
+                {source === 'ai' ? (
+                  <AiSummary
+                    summary={summary}
+                    party={save.setup.party}
+                    stale={summary !== null && isStale(summary, actPieces(save).current)}
+                    summarizing={summarizing}
+                    takingLong={takingLong}
+                    error={summaryError}
+                    locked={drawing}
+                    onSummarize={summarize}
+                    onEdit={editSummary}
+                  />
+                ) : (
+                  <>
+                    <label htmlFor="act-text" className={styles.small}>
+                      Act {roman(act)}&apos;s text. Changing it here changes the story too.
+                    </label>
+                    <textarea
+                      id="act-text"
+                      className={styles.prompt}
+                      value={actText}
+                      rows={4}
+                      maxLength={4000}
+                      disabled={drawing}
+                      onChange={(e) => changeText(e.target.value)}
+                    />
+                  </>
+                )}
+                {extras.length > 0 && <p className={styles.small}>Repaints, added at the end: {extras.join(', ')}</p>}
+                {prompt && (
+                  <div className={styles.promptFoot}>
+                    <span className={words > PROMPT_WORDS ? styles.tooLong : undefined}>
+                      {words} words in all
+                      {words > PROMPT_WORDS && ` · the model only reads about the first ${PROMPT_WORDS}`}
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className={styles.actions}>
                 <Button href={storyLink}>Back</Button>
-                <Button variant="primary" disabled={!actText.trim() || drawing} onClick={draw}>
+                <Button
+                  variant="primary"
+                  disabled={!prompt || !actText.trim() || drawing || summarizing}
+                  title={prompt ? undefined : 'Summarize with AI first, or draw from the act text'}
+                  onClick={draw}
+                >
                   <span className={drawing ? styles.rolling : undefined} aria-hidden="true">
                     🎲
                   </span>{' '}

@@ -4,6 +4,7 @@
  */
 import type { ArtStyleId } from './artStyles'
 import type { Hero } from './heroes'
+import type { ScenePrompt } from './aiPrompt'
 import type { StoryPiece } from './story'
 
 export const SAVE_VERSION = 2
@@ -63,6 +64,8 @@ export type PlaySave = {
   /** The gamemaster's direction for the players' story contributions */
   gmDirection?: string
   story?: StoryPiece[]
+  /** The AI summary of the act being played (drawing page), as the players edited it, and whether it is drawn */
+  scenePrompt?: ScenePrompt
   acts?: ActSave[]
   /** The picture prompt as last written on the drawing page, for the act being played */
   draft?: { act: number; prompt: string }
