@@ -1,7 +1,7 @@
 /**
- * "Summarize with AI": the AI combines what every player wrote in the act into one picture prompt,
- * the players edit it, and the confirmed prompt is what the drawing page draws the act from
- * (after the fixed look, BASE_LOOK in scenePrompt.ts).
+ * The AI summary on the drawing page: the AI combines what every player wrote in the act into one short picture
+ * prompt, the players edit it in place, and choose whether the painter draws from it or from the act's own text.
+ * Either way the fixed look (BASE_LOOK in scenePrompt.ts) goes in front.
  */
 import { summarizeContributions, type Contribution, type PromptConflict } from '../api/prompts'
 import { heroClass, type Hero } from './heroes'
@@ -19,8 +19,8 @@ export type ScenePrompt = {
   text: string
   conflicts: PromptConflict[]
   model: string
-  /** True once the players chose "Use this prompt"; editing it again takes this back */
-  confirmed: boolean
+  /** True while the players chose to draw from this summary instead of the act's text */
+  selected: boolean
 }
 
 /** What the backend accepts (backend/prompt_summary.py) */
@@ -39,7 +39,10 @@ export function actPieces(save: Save, story = save.play?.story ?? []) {
 /** The AI prompt of the act being played, or null when there is none (or only one from an earlier act). */
 export function promptOfAct(save: Save): ScenePrompt | null {
   const prompt = save.play?.scenePrompt
-  return prompt && (prompt.act ?? 1) === currentAct(save) ? prompt : null
+  if (!prompt || (prompt.act ?? 1) !== currentAct(save)) return null
+  // Saves from the first version of this page kept "confirmed" instead of "selected"
+  const legacy = (prompt as { confirmed?: boolean }).confirmed
+  return prompt.selected === undefined && legacy !== undefined ? { ...prompt, selected: legacy } : prompt
 }
 
 /** Cuts a long text into parts of at most `max` characters, at a space where possible. */
@@ -113,15 +116,20 @@ export const chooseAlternative = (text: string, conflict: PromptConflict, choice
   conflict.placeholder ? text.replace(conflict.placeholder, choice) : text
 
 /**
- * The prompt the drawing page draws the act from: the confirmed prompt as the players edited it,
- * never the raw text. Null while there is none, or when the act's text changed after it was confirmed.
+ * The summary the painter draws from, as the players edited it: only when they chose it for this act.
+ * Null means the act's own text is drawn. A summary made before the act's text changed is still used
+ * when chosen; the page says so, and the players decide whether to summarize again.
  */
-export function confirmedPrompt(save: Save): string | null {
+export function chosenSummary(save: Save): string | null {
   const prompt = promptOfAct(save)
-  if (!prompt?.confirmed || !prompt.text.trim()) return null
-  if (isStale(prompt, actPieces(save).current)) return null
-  return prompt.text.trim()
+  return prompt?.selected && prompt.text.trim() ? prompt.text.trim() : null
 }
+
+/** The act's summary with changes, for the save. */
+export const withSummary = (save: Save, prompt: ScenePrompt): Save => ({
+  ...save,
+  play: { ...save.play, scenePrompt: prompt },
+})
 
 /** Asks the AI for a new prompt from the act as it is now. Throws an Error with a message for the players. */
 export async function summarizeAct(save: Save, story = save.play?.story ?? []): Promise<ScenePrompt> {
@@ -141,11 +149,6 @@ export async function summarizeAct(save: Save, story = save.play?.story ?? []): 
     text: summary.prompt,
     conflicts: summary.conflicts,
     model: summary.model,
-    confirmed: false,
+    selected: true, // Asked for, so it is what the players want drawn
   }
 }
-
-/** The pages of the flow: story -> AI prompt -> drawing */
-export const storyPage = (saveId: string) => `/story?save=${encodeURIComponent(saveId)}`
-export const promptPage = (saveId: string) => `/story/prompt?save=${encodeURIComponent(saveId)}`
-export const drawPage = (saveId: string) => `/draw?save=${encodeURIComponent(saveId)}`

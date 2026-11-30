@@ -232,7 +232,12 @@ The image endpoints return `503` until the connection reaches 100%. Try them at 
 
 ### 5. AI prompt summary (optional, free)
 
-On the story page, **Summarize with AI** turns what every player wrote in the current act into one prompt for the picture model; the gamemaster's direction and the end of the earlier acts go along as context. The players then read each contribution in their hero's colour, settle any disagreements (for example a red against a blue dragon), edit the prompt freely and press **Use this prompt and draw**. The drawing page then draws the act from that prompt, after the fixed look (`BASE_LOOK`) and before any repaints, instead of from the act's last words. Changing the act's text afterwards goes back to drawing from the text until the players summarize again. The prompt is kept in the save, per act.
+On the drawing page (**Draw this scene** on the story page), the players choose what the painter reads after the fixed look (`BASE_LOOK`): **✦ AI summary** or the **act's text**. Both are kept, so the table can switch back and forth.
+
+- **✦ Summarize with AI** turns what every player wrote in the act into one short prompt; the gamemaster's direction and the end of the earlier acts go along as context.
+- The summary is edited right there and saves by itself. **↺ Back to the AI's words** undoes the changes; **✦ Summarize again** asks first when it would replace them.
+- When players disagree (a red against a blue dragon), the summary keeps both as `[red / blue]` and shows one button per version, in the colour of the player who wrote it.
+- If the act's text changes after the summary, the page says so; nothing switches by itself.
 
 It uses Google's **Gemini 3.5 Flash-Lite** (`gemini-3.5-flash-lite`), which is free of charge on the Gemini API free tier. No billing account is needed; a free key cannot cause charges.
 

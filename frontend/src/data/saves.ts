@@ -64,7 +64,7 @@ export type PlaySave = {
   /** The gamemaster's direction for the players' story contributions */
   gmDirection?: string
   story?: StoryPiece[]
-  /** The picture prompt of the act being played, made with "Summarize with AI" and edited by the players */
+  /** The AI summary of the act being played (drawing page), as the players edited it, and whether it is drawn */
   scenePrompt?: ScenePrompt
   acts?: ActSave[]
   /** The picture prompt as last written on the drawing page, for the act being played */

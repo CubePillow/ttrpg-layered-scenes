@@ -429,27 +429,7 @@
 
 .drawRow {
   display: flex;
-  flex-wrap: wrap;
   gap: 10px;
-}
-
-.error {
-  color: #ff8a80;
-  opacity: 1;
-}
-
-/* The confirmed AI picture prompt, under the story */
-.promptReady {
-  display: grid;
-  gap: 4px;
-  padding: 10px 14px;
-  border: 2px solid #7fcf62;
-  background: rgba(0, 0, 0, 0.3);
-}
-
-.promptReady p {
-  margin: 0;
-  font-size: 0.9rem;
 }
 
 .icon {

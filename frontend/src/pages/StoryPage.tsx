@@ -8,9 +8,6 @@ import { actStart, loadSave, storeSave, type Save, type ActState } from '../data
 import { editStory, splitStory, storyText, wordsByHero, type StoryPiece } from '../data/story'
 import { GUIDANCE } from '../data/guidance'
 import { roman } from '../data/roman'
-import { confirmedPrompt, isEdited, isStale, promptOfAct, promptPage, summarizeAct } from '../data/aiPrompt'
-import { goTo } from '../data/navigate'
-import { BUSY_HINT, useTakingLong } from '../data/useTakingLong'
 import styles from './StoryPage.module.css'
 
 type SaveState = 'saved' | 'saving' | 'failed'
@@ -97,38 +94,6 @@ export default function StoryPage() {
     }, delay)
   }
 
-  /** "Summarize with AI": one request at a time, then the players review the prompt on the next page */
-  const [summarizing, setSummarizing] = useState(false)
-  const [summaryError, setSummaryError] = useState<string | null>(null)
-  const takingLong = useTakingLong(summarizing)
-  const busy = useRef(false)
-  const summarize = async () => {
-    if (!save || !id.current || busy.current) return
-    busy.current = true
-    setSummarizing(true)
-    setSummaryError(null)
-    window.clearTimeout(timer.current) // The save below holds the newest text
-    try {
-      const withText: Save = {
-        ...save,
-        phase: 'playing',
-        play: { ...save.play, act: save.play?.act ?? 1, actState: save.play?.actState ?? 'writing', gmDirection, story },
-      }
-      const old = promptOfAct(withText)
-      // An unchanged act, or a prompt the players edited, is reviewed again instead of replaced
-      const scenePrompt = old && (!isStale(old, pieces) || isEdited(old)) ? old : await summarizeAct(withText)
-      const next: Save = { ...withText, play: { ...withText.play, scenePrompt } }
-      await storeSave(id.current, next)
-      setSave(next)
-      setSaveState('saved')
-      goTo(promptPage(id.current))
-    } catch (error) {
-      setSummaryError(error instanceof Error ? error.message : 'The AI summary failed. Please try again.')
-      busy.current = false
-      setSummarizing(false)
-    }
-  }
-
   const type = (text: string) => {
     if (!writer) return
     const next = [...earlier, ...editStory(pieces, text, writer)]
@@ -206,10 +171,6 @@ export default function StoryPage() {
   }
 
   const writing = party.find((h) => h.id === writer)
-  /** Players who have not written in this act yet */
-  const silent = party.filter((h) => !counts[h.id])
-  const aiPrompt = promptOfAct(save)
-  const ready = confirmedPrompt({ ...save, play: { ...save.play, story } })
 
   /** Our own cursor: a bar in the writer's colour with their portrait as a flag on top, like a shared document */
   const showCursor = writing !== undefined && (focused || dictation.listening)
@@ -379,28 +340,7 @@ export default function StoryPage() {
           }}
         />
       </div>
-      {ready && (
-        <div className={styles.promptReady}>
-          <span className={styles.label}>AI prompt for the picture ✓</span>
-          <p>{ready}</p>
-        </div>
-      )}
-      {(summaryError || takingLong || (totalWords > 0 && silent.length > 0)) && (
-        <p className={summaryError ? `${styles.hint} ${styles.error}` : styles.hint} role={summaryError ? 'alert' : 'status'}>
-          {summaryError ??
-            (takingLong ? BUSY_HINT : null) ??
-            `${silent.map((h) => h.name).join(' and ')} ${silent.length === 1 ? 'has' : 'have'} not written in this act yet. You can summarize anyway.`}
-        </p>
-      )}
       <div className={styles.drawRow}>
-        <Button onClick={summarize} disabled={summarizing || totalWords === 0} aria-busy={summarizing}>
-          <SparkIcon />
-          {summarizing
-            ? 'Summarizing…'
-            : aiPrompt && (!isStale(aiPrompt, pieces) || isEdited(aiPrompt))
-              ? 'Review AI prompt'
-              : 'Summarize with AI'}
-        </Button>
         <Button
           variant="primary"
           disabled={!text.trim() || saveState === 'saving'}
@@ -429,17 +369,6 @@ function piecesAround(pieces: StoryPiece[], at: number) {
   return { before, after }
 }
 
-/** A small pixel spark, for the AI. */
-export function SparkIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 8 8" shapeRendering="crispEdges" aria-hidden="true" fill="currentColor" className={styles.icon}>
-      <rect x="3" y="0" width="2" height="8" />
-      <rect x="0" y="3" width="8" height="2" />
-      <rect x="2" y="2" width="4" height="4" />
-    </svg>
-  )
-}
-
 /** A small pixel paintbrush. */
 function BrushIcon() {
   return (
@@ -463,7 +392,7 @@ function BrushIcon() {
   )
 }
 
-export function Frame({ actions, children }: { actions?: ReactNode; children: ReactNode }) {
+function Frame({ actions, children }: { actions?: ReactNode; children: ReactNode }) {
   return (
     <div className={styles.page}>
       <PixelScene highlight={null} className={styles.scene} />

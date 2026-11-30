@@ -3,7 +3,7 @@ import {
   actPieces,
   byPlayer,
   chooseAlternative,
-  confirmedPrompt,
+  chosenSummary,
   contributionsFrom,
   isEdited,
   isStale,
@@ -46,7 +46,7 @@ const prompt = (changes: Partial<ScenePrompt> = {}): ScenePrompt => ({
     },
   ],
   model: 'gemini-3.5-flash-lite',
-  confirmed: false,
+  selected: false,
   ...changes,
 })
 
@@ -103,10 +103,10 @@ describe('acts', () => {
     )
   })
 
-  it('keeps an AI prompt to the act it was made for', () => {
-    const forAct2 = prompt({ act: 2, source: [story[1]], text: 'A dragon on a bridge.', confirmed: true })
+  it('keeps an AI summary to the act it was made for', () => {
+    const forAct2 = prompt({ act: 2, source: [story[1]], text: 'A dragon on a bridge.', selected: true })
     expect(promptOfAct(saveWith(forAct2, story, act2))).toBe(forAct2)
-    expect(confirmedPrompt(saveWith(forAct2, story, act2))).toBe('A dragon on a bridge.')
+    expect(chosenSummary(saveWith(forAct2, story, act2))).toBe('A dragon on a bridge.')
     // The next act does not draw from the last act's prompt
     expect(promptOfAct(saveWith(forAct2, story, { ...act2, act: 3 }))).toBeNull()
   })
@@ -128,12 +128,20 @@ describe('the prompt', () => {
     expect(openConflicts({ ...p, text })).toHaveLength(0)
   })
 
-  it('is passed on only once confirmed, as edited, and only for the text it was made from', () => {
-    expect(confirmedPrompt(saveWith(undefined))).toBeNull()
-    expect(confirmedPrompt(saveWith(prompt()))).toBeNull()
-    const edited = prompt({ text: '  A blue dragon, edited by the table.  ', confirmed: true })
-    expect(confirmedPrompt(saveWith(edited))).toBe('A blue dragon, edited by the table.')
-    expect(confirmedPrompt(saveWith(edited, [...pieces, { heroId: 'h3', text: 'More.' }]))).toBeNull()
+  it('is drawn only while chosen, as the players edited it', () => {
+    expect(chosenSummary(saveWith(undefined))).toBeNull()
+    expect(chosenSummary(saveWith(prompt()))).toBeNull() // Made, but the act's text is chosen
+    const edited = prompt({ text: '  A blue dragon, edited by the table.  ', selected: true })
+    expect(chosenSummary(saveWith(edited))).toBe('A blue dragon, edited by the table.')
+    // Still the players' choice after the text changed; the page only warns
+    expect(chosenSummary(saveWith(edited, [...pieces, { heroId: 'h3', text: 'More.' }]))).toBe('A blue dragon, edited by the table.')
+    expect(chosenSummary(saveWith(prompt({ text: '   ', selected: true })))).toBeNull()
+  })
+
+  it('reads saves from the first version, which kept "confirmed"', () => {
+    const legacy = { ...prompt({ text: 'Old one.' }), selected: undefined, confirmed: true } as unknown as ScenePrompt
+    expect(promptOfAct(saveWith(legacy))?.selected).toBe(true)
+    expect(chosenSummary(saveWith(legacy))).toBe('Old one.')
   })
 
   it('goes to the picture model after the fixed look, with the repaints', () => {
