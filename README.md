@@ -182,6 +182,8 @@ Start the backend and open http://localhost:5173. The backend joins your running
 
 A new session usually takes 5 to 12 minutes, and longer when Kaggle has a queue.
 
+To try the draw and layer screens without Kaggle image models, choose **Try demo images** on the draw screen. It uses built-in sample scenes and local layer previews; the backend's Kaggle connection behavior is unchanged.
+
 **GPU quota**
 
 A running session uses your weekly Kaggle GPU quota, including idle time. When you are done, open the status box and press **Stop session**. Otherwise the session stops by itself after 20 idle minutes.

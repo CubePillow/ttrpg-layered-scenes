@@ -9,6 +9,8 @@ export type PickedPicture = {
   pixel?: string
   prompt: string
   seed: number
+  /** The picture and its layer operations are local demo artwork, not model output. */
+  demo?: boolean
 }
 
 const key = (saveId: string) => `picked-picture:${saveId}`

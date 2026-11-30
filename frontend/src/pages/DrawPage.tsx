@@ -11,6 +11,7 @@ import { actPieces, isStale, promptOfAct, summarizeAct, withSummary } from '../d
 import { useTakingLong } from '../data/useTakingLong'
 import AiSummary from '../components/draw/AiSummary'
 import { editStory, splitStory, storyText } from '../data/story'
+import { DEMO_IMAGES, DEMO_PROMPT } from '../data/demoScene'
 import styles from './DrawPage.module.css'
 
 const CANDIDATES = 3
@@ -21,7 +22,7 @@ const saveId = () => new URLSearchParams(window.location.search).get('save')
 const wordCount = (text: string) => text.split(/\s+/).filter(Boolean).length
 
 /** `image` is the plain picture the model drew, which is what gets split; `pixel` is how a pixel-art story shows it */
-type Candidate = { seed: number; image: string | null; pixel?: string }
+type Candidate = { seed: number; image: string | null; pixel?: string; demo?: boolean }
 
 /** What the painter reads after the fixed look: the AI's summary of the act, or the act's own text */
 type Source = 'ai' | 'text'
@@ -176,10 +177,18 @@ export default function DrawPage() {
     setDrawing(false)
   }
 
+  /** Uses built-in sample artwork; it does not need a prompt or call a model. */
+  const drawDemo = () => {
+    if (drawing || summarizing) return
+    setError(null)
+    setCandidates(DEMO_IMAGES.map((image, i) => ({ seed: i + 1, image, demo: true })))
+  }
+
   /** Picking a version opens the layers page with it */
   const pick = (c: Candidate) => {
-    if (!id || !c.image || !prompt) return
-    if (!keepPicked(id, { image: c.image, pixel: c.pixel, prompt, seed: c.seed })) {
+    const imagePrompt = c.demo ? (prompt ?? DEMO_PROMPT) : prompt
+    if (!id || !c.image || !imagePrompt) return
+    if (!keepPicked(id, { image: c.image, pixel: c.pixel, prompt: imagePrompt, seed: c.seed, demo: c.demo })) {
       return setError('The picture could not be kept in this browser tab. Try again.')
     }
     window.location.assign(`/layers?save=${encodeURIComponent(id)}`)
@@ -310,7 +319,11 @@ export default function DrawPage() {
                       ? `Draw ${CANDIDATES} again`
                       : `Draw ${CANDIDATES} versions`}
                 </Button>
+                <Button disabled={drawing || summarizing} onClick={drawDemo}>
+                  Try demo images
+                </Button>
               </div>
+              <p className={styles.demoNote}>Sample images and local layer previews; no Kaggle image models are used.</p>
 
               {error && (
                 <p className={styles.error} role="alert">

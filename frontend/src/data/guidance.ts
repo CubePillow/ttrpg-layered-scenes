@@ -19,7 +19,7 @@ export const GUIDANCE = {
       'Keep adding to the act together. When it feels complete, press Draw this scene.',
   },
   draw: {
-    ready: 'Summarize the act with AI, or draw from your text. Change either here, then draw 3 versions.',
+    ready: 'Summarize the act with AI, draw from your text, or try sample images without Kaggle.',
     drawing: 'The painter is at work. This takes a few seconds.',
     choose: 'Vote: which picture fits your story best? Click it to use it.',
   },

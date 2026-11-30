@@ -8,6 +8,7 @@ import { pictureData, storePicture } from '../api/pictures'
 import { clearPicked, loadPicked, type PickedPicture } from '../data/picked'
 import { actStart, loadSave, storeSave, type ActSave, type Save } from '../data/saves'
 import { editStory, splitStory, storyText, type StoryPiece } from '../data/story'
+import { DEMO_NAMES, demoLayers, repaintDemoLayer } from '../data/demoScene'
 import styles from './LayersPage.module.css'
 
 const MAX_OBJECTS = 8
@@ -205,7 +206,8 @@ export default function LayersPage() {
       // Open the act as it was kept, unless another picture has been picked since
       const kept = loaded.play?.acts?.find((a) => a.number === (openAct ?? loaded.play?.act ?? 1))
       const fresh = openAct ? null : loadPicked(id)
-      if (!kept || (fresh && fresh.seed !== kept.seed)) return
+      if (fresh?.demo) setNamesText(DEMO_NAMES.join(', '))
+      if (!kept || (fresh && (fresh.seed !== kept.seed || Boolean(fresh.demo) !== Boolean(kept.demo)))) return
       try {
         const image = await pictureData(kept.pictureId)
         const parts = await Promise.all(
@@ -215,7 +217,7 @@ export default function LayersPage() {
           const m = kept.layers[i]
           return placeAgain(l, { ...m, edits: m.edits ?? [], removed: m.removed })
         })
-        setPicked({ image, prompt: kept.prompt, seed: kept.seed, pictureId: kept.pictureId })
+        setPicked({ image, prompt: kept.prompt, seed: kept.seed, pictureId: kept.pictureId, demo: kept.demo })
         setLayers(restored)
         setSaving('saved')
       } catch (failure) {
@@ -261,6 +263,7 @@ export default function LayersPage() {
         prompt: promptWithEdits(save.play?.draft?.act === number ? save.play.draft.prompt : picked.prompt, current),
         seed: picked.seed,
         pictureId,
+        demo: picked.demo,
         layers: current.map((l, i) => ({ name: l.name, pictureId: ids[i], ...moved(l) })),
       }
       const play = save.play ?? {}
@@ -291,10 +294,11 @@ export default function LayersPage() {
     setError(null)
     setSplitting(true)
     try {
-      const next = await stageLayers(await splitImage(picked.image, names), pixelStyle)
+      const parts = picked.demo ? demoLayers(names, picked.seed) : await splitImage(picked.image, names)
+      const next = await stageLayers(parts, pixelStyle)
       setLayers(next)
       setSelected(next.length > 1 ? 1 : null)
-      // Kept right away: a split takes the GPU a minute, and a page reload would otherwise lose it
+      // Kept right away so a page reload does not lose the split
       void keepAct(next)
     } catch (failure) {
       setError((failure as Error).message)
@@ -386,18 +390,20 @@ export default function LayersPage() {
   }
 
   /**
-   * Repaints the selected layer from a text instruction. The whole layer goes to the model, as the split made it;
+   * Repaints the selected layer from a text instruction, or applies a local colour preview in demo mode;
    * then every layer is made ready again (one shared pixel palette), keeping where each was moved to.
    */
   const repaint = async () => {
     const index = selected
     const text = editText.trim()
-    if (index === null || !text || editing) return
+    if (!picked || index === null || !text || editing) return
     setEditing(true)
     setEditNote(null)
     setError(null)
     try {
-      const { image, accepted } = await editLayer(layers[index].source, layers[index].name, text)
+      const { image, accepted } = picked.demo
+        ? { image: repaintDemoLayer(layers[index].source, text), accepted: true }
+        : await editLayer(layers[index].source, layers[index].name, text)
       const parts = layers.map((l, i) => ({
         name: l.name,
         image: i === index ? image : l.source,
@@ -409,7 +415,7 @@ export default function LayersPage() {
         return placeAgain(l, i === index ? { ...m, edits: [...m.edits, text] } : m)
       })
       commit(next)
-      void keepAct(next) // A repaint is GPU work too, so it is kept at once
+      void keepAct(next) // Repaints are kept right away
       if (!accepted) setEditNote('The model was not sure about this change; Undo takes it back.')
     } catch (failure) {
       setError((failure as Error).message)
@@ -582,6 +588,7 @@ export default function LayersPage() {
                 </div>
                 <div className={styles.side}>
                   <span className={styles.sideTitle}>Objects to cut out</span>
+                  {picked.demo && <span className={styles.hint}>Demo scene: sample layers are prepared locally.</span>}
                   <TextInput
                     label="Back to front, with commas"
                     placeholder="cottage, tree, fox"
@@ -742,7 +749,9 @@ export default function LayersPage() {
                       <label htmlFor="repaint" className={styles.editTitle}>
                         ✎ Repaint the {layers[selected].name}
                       </label>
-                      <span className={styles.hint}>Describe the change</span>
+                      <span className={styles.hint}>
+                        {picked.demo ? 'Demo preview: applies a local colour shift.' : 'Describe the change'}
+                      </span>
                       <textarea
                         id="repaint"
                         className={styles.editText}

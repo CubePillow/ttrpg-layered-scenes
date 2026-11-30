@@ -45,6 +45,8 @@ export type ActSave = {
   prompt: string
   seed: number
   pictureId: string
+  /** The picture's layers and edits are local demo previews, not model output. */
+  demo?: boolean
   layers: LayerSave[]
 }
 

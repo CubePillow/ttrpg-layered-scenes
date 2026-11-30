@@ -145,7 +145,14 @@
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+.demoNote {
+  margin: -10px 0 0;
+  font-size: 0.75rem;
+  color: var(--text-dim);
 }
 
 .error {

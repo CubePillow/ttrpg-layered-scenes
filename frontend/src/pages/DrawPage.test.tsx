@@ -153,6 +153,15 @@ describe('summarizing', () => {
     await waitFor(() => expect(painted).toHaveLength(3))
     expect(painted[0]).toContain('A red dragon circles the tower.')
   })
+
+  it('shows three built-in demo images without requiring a prompt or calling the painter', async () => {
+    render(<DrawPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Try demo images' }))
+
+    await waitFor(() => expect(screen.getAllByTitle('Use this one')).toHaveLength(3))
+    expect(painted).toHaveLength(0)
+    expect(screen.getAllByRole('img', { name: /Version \d/ })).toHaveLength(3)
+  })
 })
 
 describe('editing the summary in place', () => {
