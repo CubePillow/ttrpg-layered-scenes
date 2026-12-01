@@ -158,3 +158,31 @@
     transition: none;
   }
 }
+
+/* Kaggle or this computer: where drawing, splitting and repainting run */
+.modeSwitch {
+  order: 3;
+  display: flex;
+  border-top: 2px solid var(--border);
+}
+
+.modeOption {
+  flex: 1;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.modeOption + .modeOption {
+  border-left: 2px solid var(--border);
+}
+
+.modeOption[aria-checked='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}

@@ -1,0 +1,17 @@
+# Extra packages for running the picture models on your own computer ("This computer" in the app).
+# Install them into the backend's virtual environment, AFTER requirements.txt:
+#
+#   NVIDIA GPU (CUDA 12.8 build of PyTorch):
+#     .venv\Scripts\python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+#   No NVIDIA GPU (CPU only, much slower):
+#     .venv\Scripts\python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+#
+#   then:
+#     .venv\Scripts\python -m pip install -r requirements-local.txt
+#
+# See docs/guides/run-models-locally.md.
+diffusers>=0.37
+transformers>=5.0
+accelerate>=1.0
+safetensors
+huggingface_hub

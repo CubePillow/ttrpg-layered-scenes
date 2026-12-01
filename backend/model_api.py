@@ -8,6 +8,7 @@ The frontend calls these routes; the backend keeps the Kaggle address and token 
     POST /api/layers/edit          layer + text -> changed layer (Qwen-Image-2.1)
 
 Images are PNG files as base64 text, with or without the "data:image/png;base64," prefix.
+When the model mode is "local" (local_models.py), the same routes run the models on this computer instead.
 """
 import base64
 import binascii
@@ -24,6 +25,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from kaggle_connection import _load_launcher
+import local_models
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -134,11 +136,31 @@ def _run(label: str, action):
     return result
 
 
+def _run_local(label: str, action):
+    """Runs one request on this computer's models (local_models.py)."""
+    started = time.time()
+    logger.info("[local] %s started", label)
+    try:
+        with _gpu:
+            result = action()
+    except Exception as error:  # Out of memory, a missing model, a download that failed ...
+        logger.exception("[local] %s failed", label)
+        raise HTTPException(500, f"The local model could not finish this ({type(error).__name__}: {error})"[:300])
+    logger.info("[local] %s finished in %.1f s", label, time.time() - started)
+    return result
+
+
 router = APIRouter(prefix="/api", tags=["models"])
 
 
 @router.post("/images/generate", response_model=ImageResponse)
 def generate(request: GenerateRequest):
+    if local_models.mode() == "local":
+        picture = _run_local(
+            "Generate",
+            lambda: local_models.txt2img(request.prompt, request.seed, request.steps, request.size, request.negative),
+        )
+        return ImageResponse(image=encode_image(picture))
     picture = _run(
         "Generate",
         lambda m: m.client.txt2img(request.prompt, request.seed, request.steps, request.size, request.negative),
@@ -149,6 +171,14 @@ def generate(request: GenerateRequest):
 @router.post("/images/from-sketch", response_model=ImageResponse)
 def from_sketch(request: SketchRequest):
     sketch = decode_image(request.image)
+    if local_models.mode() == "local":
+        picture = _run_local(
+            "Sketch to picture",
+            lambda: local_models.img2img(
+                sketch, request.prompt, request.strength, request.seed, request.steps, request.size, request.negative
+            ),
+        )
+        return ImageResponse(image=encode_image(picture))
     picture = _run(
         "Sketch to picture",
         lambda m: m.client.img2img(
@@ -171,7 +201,12 @@ def split(request: SplitRequest):
         )
         return models.RemoteDecomposer(server.url, server.token).decompose(picture, params)
 
-    layers = _run("Split", run_split)
+    if local_models.mode() == "local":
+        layers = _run_local("Split", lambda: local_models.split(picture, request.names))
+        if request.only >= 0:
+            layers = [layers[request.only]]
+    else:
+        layers = _run("Split", run_split)
     names = ["background", *request.names]
     if request.only >= 0:
         names = [names[request.only]]
@@ -184,5 +219,8 @@ def split(request: SplitRequest):
 @router.post("/layers/edit", response_model=EditResponse)
 def edit_layer(request: EditRequest):
     layer = decode_image(request.image)
-    changed, report = _run("Edit layer", lambda m: m.client.edit_layer(layer, request.prompt, request.seed))
+    if local_models.mode() == "local":
+        changed, report = _run_local("Edit layer", lambda: local_models.edit_layer(layer, request.prompt, request.seed))
+    else:
+        changed, report = _run("Edit layer", lambda m: m.client.edit_layer(layer, request.prompt, request.seed))
     return EditResponse(image=encode_image(changed), report=report)

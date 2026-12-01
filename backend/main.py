@@ -24,6 +24,7 @@ app = FastAPI(title="TTRPG Layered Scene Builder API")
 from kaggle_connection import auto_connect as connect_kaggle
 from kaggle_connection import router as kaggle_router
 from model_api import router as model_router
+from local_models import router as local_models_router
 from prompt_summary import router as prompt_router
 
 
@@ -48,6 +49,7 @@ app.include_router(saves_router)
 app.include_router(pictures_router)
 app.include_router(kaggle_router)
 app.include_router(model_router)
+app.include_router(local_models_router)
 app.include_router(prompt_router)
 
 MAX_SIDE = 2048  # pixels; larger pictures are refused
