@@ -320,11 +320,11 @@ def summarize(request: SummarizeRequest):
 # Everyone runs their own backend, so each person's key stays on their own computer: it is kept in backend/.env
 # (ignored by git) and used from the next request on. It is never sent back to the browser or written to a log.
 ENV_FILE = Path(__file__).parent / ".env"
-KEY_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{20,200}$")
+KEY_PATTERN = re.compile(r"^[!-~]{20,2000}$")  # Printable, no spaces, any length a key can have: Google checks the rest
 
 
 class KeyIn(BaseModel):
-    key: str = Field(max_length=200)
+    key: str = Field(max_length=2000)
 
 
 def write_env_key(value: str | None):

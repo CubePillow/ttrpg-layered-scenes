@@ -62,7 +62,7 @@ export default function AiKey({ refused, onSaved }: Props) {
           spellCheck={false}
           placeholder="AIza…"
           value={key}
-          maxLength={200}
+          maxLength={2000}
           onChange={(e) => setKey(e.target.value)}
         />
         <Button type="submit" disabled={!key.trim() || saving}>
