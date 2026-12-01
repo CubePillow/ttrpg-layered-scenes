@@ -90,6 +90,15 @@ SDXL-Turbo's licence from Stability AI allows non-commercial use, which covers t
 
 To start in local mode every time, add `MODEL_MODE=local` to `backend\.env`. The choice is not saved otherwise: after a backend restart it is back to Kaggle.
 
+## The AI summary: each person's own key
+
+"Summarize with AI" on the draw page uses Google Gemini, with a free key that each person gets for themselves:
+
+1. Get a key at https://aistudio.google.com/apikey (sign in, **Create API key**, copy it).
+2. On the draw page, under **Summarize with AI**, paste it into the key field and press **Save key**.
+
+The key goes only to your own backend, which keeps it in `backend/.env` (ignored by git, so it is never committed) and uses it at once, without a restart. The app never shows it again. If Google refuses it, the same field asks for a new one. You can also write `GEMINI_API_KEY=...` into `backend/.env` yourself.
+
 ## Troubleshooting
 
 | Message or symptom | What to do |

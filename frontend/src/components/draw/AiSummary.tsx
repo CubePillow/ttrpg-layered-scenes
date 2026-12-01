@@ -3,6 +3,7 @@ import { Button } from '../ui'
 import { byPlayer, chooseAlternative, isEdited, openConflicts, type ScenePrompt } from '../../data/aiPrompt'
 import type { Hero } from '../../data/heroes'
 import { BUSY_HINT } from '../../data/useTakingLong'
+import AiKey from './AiKey'
 import styles from './AiSummary.module.css'
 
 type Props = {
@@ -23,7 +24,17 @@ type Props = {
  * The AI summary of the act, on the drawing page: made with one click, edited right here like a shared document
  * (it saves by itself), with the players' disagreements to settle and a way back to the AI's own words.
  */
-export default function AiSummary({ summary, party, stale, summarizing, takingLong, error, locked, onSummarize, onEdit }: Props) {
+export default function AiSummary({
+  summary,
+  party,
+  stale,
+  summarizing,
+  takingLong,
+  error,
+  locked,
+  onSummarize,
+  onEdit,
+}: Props) {
   /** Asks before a new summary replaces the players' edits */
   const [asking, setAsking] = useState(false)
   const heroOf = (id: string) => party.find((h) => h.id === id)
@@ -39,6 +50,7 @@ export default function AiSummary({ summary, party, stale, summarizing, takingLo
           {error}
         </p>
       )}
+      <AiKey refused={Boolean(error && /API key/i.test(error))} onSaved={onSummarize} />
     </>
   )
 
@@ -131,7 +143,13 @@ export default function AiSummary({ summary, party, stale, summarizing, takingLo
             ↺ Back to the AI&apos;s words
           </button>
         )}
-        <button type="button" className={styles.link} onClick={again} disabled={summarizing || locked} aria-busy={summarizing}>
+        <button
+          type="button"
+          className={styles.link}
+          onClick={again}
+          disabled={summarizing || locked}
+          aria-busy={summarizing}
+        >
           {summarizing ? 'Summarizing…' : '✦ Summarize again'}
         </button>
       </div>

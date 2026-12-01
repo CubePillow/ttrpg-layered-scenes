@@ -276,7 +276,7 @@ def test_without_a_key_the_route_says_how_to_set_it_up(monkeypatch):
     monkeypatch.setattr(prompt_summary, "make_client", lambda *a: pytest.fail("no request without a key"))
     r = summarize()
     assert r.status_code == 503
-    assert "GEMINI_API_KEY" in r.json()["detail"]
+    assert "Gemini API key" in r.json()["detail"]
 
 
 @pytest.mark.parametrize(

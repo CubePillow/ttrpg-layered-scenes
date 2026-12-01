@@ -19,7 +19,9 @@ goes on to the next model, and busy models are tried again after a short pause w
 import json
 import logging
 import os
+import re
 import time
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
@@ -37,8 +39,8 @@ MIN_TRY = TRY_TIMEOUT  # A try with less time left is not started, since Gemini 
 MAX_TOTAL_CHARS = 6000  # Everything the players wrote together; a scene description is far shorter
 MAX_PROMPT_CHARS = 1500
 
-NO_KEY = "AI summaries are not set up: add GEMINI_API_KEY to backend/.env and restart the backend."
-KEY_REJECTED = "The Gemini API key was not accepted. Check GEMINI_API_KEY in backend/.env."
+NO_KEY = "AI summaries are not set up: paste your Gemini API key below."
+KEY_REJECTED = "The Gemini API key was not accepted. Paste a new one below."
 RATE_LIMITED = "The free Gemini limit is used up for now. Wait a minute and try again."
 TIMED_OUT = "The AI took too long to answer. Please try again."
 BUSY = "Gemini is overloaded right now. Please try again in a minute."
@@ -312,3 +314,47 @@ def summarize(request: SummarizeRequest):
             time.sleep(min(PAUSES[min(round_, len(PAUSES) - 1)], max(0.0, deadline - time.monotonic() - MIN_TRY)))
     status, message = {"rate": (429, RATE_LIMITED), "busy": (503, BUSY), "slow": (504, TIMED_OUT)}.get(outcome, (502, FAILED))
     raise HTTPException(status, message)
+
+
+# ---------------------------------------------------------------------------------------------- each person's own key
+# Everyone runs their own backend, so each person's key stays on their own computer: it is kept in backend/.env
+# (ignored by git) and used from the next request on. It is never sent back to the browser or written to a log.
+ENV_FILE = Path(__file__).parent / ".env"
+KEY_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{20,200}$")
+
+
+class KeyIn(BaseModel):
+    key: str = Field(max_length=200)
+
+
+def write_env_key(value: str | None):
+    """Sets (or with None removes) GEMINI_API_KEY in backend/.env, keeping every other line."""
+    lines = ENV_FILE.read_text(encoding="utf-8").splitlines() if ENV_FILE.exists() else []
+    kept = [line for line in lines if not re.match(r"\s*GEMINI_API_KEY\s*=", line)]
+    if value:
+        kept.append(f"GEMINI_API_KEY={value}")
+    ENV_FILE.write_text("".join(line + "\n" for line in kept), encoding="utf-8")
+
+
+@router.get("/key")
+def key_status():
+    """Whether this computer has a key; the key itself is never sent back."""
+    return {"set": bool(settings()[0])}
+
+
+@router.post("/key")
+def save_key(choice: KeyIn):
+    key = choice.key.strip()
+    if not KEY_PATTERN.match(key):
+        raise HTTPException(400, "That does not look like a Gemini API key. Copy it again from Google AI Studio.")
+    write_env_key(key)
+    os.environ["GEMINI_API_KEY"] = key
+    logger.info("[prompts] a Gemini API key was saved on this computer")
+    return {"set": True}
+
+
+@router.delete("/key")
+def forget_key():
+    write_env_key(None)
+    os.environ.pop("GEMINI_API_KEY", None)
+    return {"set": False}

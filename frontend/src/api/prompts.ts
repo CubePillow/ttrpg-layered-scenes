@@ -36,3 +36,27 @@ export async function summarizeContributions(request: SummaryRequest, signal?: A
   }
   return (await response.json()) as Summary
 }
+
+/** Whether this computer has a Gemini key for the AI summary (the key itself never comes back). */
+export async function hasAiKey(): Promise<boolean> {
+  const response = await fetch('/api/prompts/key')
+  if (!response.ok) return false
+  const data: { set: boolean } = await response.json()
+  return data.set
+}
+
+/** Keeps the player's own Gemini key on this computer (backend/.env); it works from the next summary on. */
+export async function saveAiKey(key: string): Promise<void> {
+  const response = await fetch('/api/prompts/key', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key }),
+  })
+  if (!response.ok) {
+    const detail = await response
+      .json()
+      .then((data) => (typeof data.detail === 'string' ? data.detail : null))
+      .catch(() => null)
+    throw new Error(detail ?? `The key could not be saved (${response.status}).`)
+  }
+}

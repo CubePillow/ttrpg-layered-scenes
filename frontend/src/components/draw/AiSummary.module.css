@@ -159,3 +159,31 @@
 .source strong {
   color: color-mix(in srgb, var(--hero) 75%, #2b1a0a);
 }
+
+/* Each person's own Gemini key */
+.keyBox {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 2px dashed rgba(90, 55, 20, 0.45);
+  background: rgba(255, 248, 226, 0.55);
+}
+
+.keyBox a {
+  color: inherit;
+}
+
+.keyRow {
+  display: flex;
+  gap: 8px;
+}
+
+.keyField {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 2px solid rgba(90, 55, 20, 0.45);
+  background: #fff8e2;
+  color: #2b1a0a;
+  font: inherit;
+}
