@@ -1,4 +1,5 @@
 import base64
+import logging
 import binascii
 import io
 from contextlib import asynccontextmanager
@@ -24,13 +25,21 @@ app = FastAPI(title="TTRPG Layered Scene Builder API")
 from kaggle_connection import auto_connect as connect_kaggle
 from kaggle_connection import router as kaggle_router
 from model_api import router as model_router
+import local_models
 from local_models import router as local_models_router
 from prompt_summary import router as prompt_router
 
 
+logger = logging.getLogger("uvicorn.error")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    connect_kaggle()
+    # With "This computer" chosen, Kaggle is not started on its own: it would use GPU quota for nothing
+    if local_models.mode() == "local":
+        logger.info("[models] running on this computer; Kaggle is not started automatically")
+    else:
+        connect_kaggle()
     yield
 
 

@@ -35,6 +35,8 @@ DINO = "IDEA-Research/grounding-dino-tiny"
 SAM = "facebook/sam2.1-hiera-small"
 
 _state = {"mode": os.environ.get("MODEL_MODE", "kaggle")}
+# The choice is kept in backend/.env, so a restart (or a reload while developing) keeps it
+ENV_FILE = Path(__file__).parent / ".env"
 _load = threading.Lock()
 _cache: dict = {}
 
@@ -245,5 +247,9 @@ def set_mode(choice: ModeIn):
 
         raise HTTPException(400, "mode must be 'kaggle' or 'local'")
     _state["mode"] = choice.mode
+    os.environ["MODEL_MODE"] = choice.mode
+    lines = ENV_FILE.read_text(encoding="utf-8").splitlines() if ENV_FILE.exists() else []
+    kept = [line for line in lines if not re.match(r"\s*MODEL_MODE\s*=", line)]
+    ENV_FILE.write_text("".join(f"{line}\n" for line in [*kept, f"MODEL_MODE={choice.mode}"]), encoding="utf-8")
     logger.info("[models] now running on %s", choice.mode)
     return {"mode": mode(), "local": status()}
