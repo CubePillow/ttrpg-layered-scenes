@@ -49,6 +49,8 @@ export function useDictation(onPhrase: (text: string) => void, lang = 'en-US') {
   const [listening, setListening] = useState(false)
   const [heard, setHeard] = useState('')
   const [error, setError] = useState<string | null>(null)
+  /** Waiting for the browser's "allow the microphone?" answer */
+  const [asking, setAsking] = useState(false)
   const recognition = useRef<Recognition | null>(null)
   const latest = useRef(onPhrase)
 
@@ -63,8 +65,9 @@ export function useDictation(onPhrase: (text: string) => void, lang = 'en-US') {
    * and would only say "nothing was heard". This also brings up the browser's own "allow microphone" question.
    */
   const start = async () => {
-    if (!RecognitionImpl || recognition.current || listening) return
+    if (!RecognitionImpl || recognition.current || listening || asking) return
     setError(null)
+    setAsking(true)
     try {
       const media = await navigator.mediaDevices.getUserMedia({ audio: true })
       media.getTracks().forEach((track) => track.stop())
@@ -72,6 +75,8 @@ export function useDictation(onPhrase: (text: string) => void, lang = 'en-US') {
       const name = failure instanceof DOMException ? failure.name : ''
       setError(MIC_PROBLEMS[name] ?? 'The microphone could not be used')
       return
+    } finally {
+      setAsking(false)
     }
     const r = new RecognitionImpl()
     r.lang = lang
@@ -111,5 +116,5 @@ export function useDictation(onPhrase: (text: string) => void, lang = 'en-US') {
 
   const stop = () => recognition.current?.stop()
 
-  return { listening, heard, error, start, stop }
+  return { listening, asking, heard, error, start, stop }
 }

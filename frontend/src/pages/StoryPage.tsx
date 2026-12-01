@@ -272,6 +272,8 @@ export default function StoryPage() {
                   ■
                 </span>
               </>
+            ) : dictation.asking ? (
+              '🎤 Allow the microphone…'
             ) : (
               '🎤 Speak'
             )}
@@ -279,11 +281,13 @@ export default function StoryPage() {
         )}
       </div>
       {/* Shown only when something is going on; the field's placeholder already says how to write */}
-      {(dictation.error || dictation.listening) && (
+      {(dictation.error || dictation.listening || dictation.asking) && (
         <p className={dictation.listening ? `${styles.hint} ${styles.listening}` : styles.hint} role="status">
-          {dictation.error
-            ? `${dictation.error}. You can still type in the box.`
-            : dictation.heard || `Listening to ${writing?.name ?? 'you'}… speak now, then press ■ to finish.`}
+          {dictation.asking
+            ? 'Your browser asks to use the microphone: click Allow in the box at the top left, next to the address.'
+            : dictation.error
+              ? `${dictation.error}. You can still type in the box.`
+              : dictation.heard || `Listening to ${writing?.name ?? 'you'}… speak now, then press ■ to finish.`}
         </p>
       )}
       <div
