@@ -214,6 +214,27 @@
   background: #f2c14e;
 }
 
+/* Click this button, beside the round handle, to flip the layer left to right; it turns with the layer */
+.flip {
+  position: absolute;
+  left: calc(50% + 18px);
+  top: -31px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 24px;
+  padding: 0;
+  border: 2px solid #111;
+  background: #f2c14e;
+  color: #111;
+  cursor: pointer;
+}
+
+.flip:hover {
+  background: #ffd873;
+}
+
 .side {
   display: grid;
   gap: 10px;
