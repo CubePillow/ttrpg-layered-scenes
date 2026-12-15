@@ -9,6 +9,7 @@ import { clearPicked, loadPicked, type PickedPicture } from '../data/picked'
 import { actStart, loadSave, storeSave, type ActSave, type Save } from '../data/saves'
 import { editStory, splitStory, storyText, type StoryPiece } from '../data/story'
 import { exportLayersZip, exportScenePng, fileSafe, pictureSize } from '../data/exportScene'
+import { resizedBox, rotatedBy } from '../data/layerTransform'
 import styles from './LayersPage.module.css'
 
 const MAX_OBJECTS = 8
@@ -31,6 +32,8 @@ type StageLayer = {
   y: number
   w: number
   h: number
+  /** Turned clockwise about the centre of its box, in degrees */
+  rotation: number
   hidden: boolean
   /** The repaint instructions this layer went through, oldest first; they also go into the act's prompt */
   edits?: string[]
@@ -87,6 +90,7 @@ async function stageLayers(parts: Part[], pixelStyle: boolean): Promise<StageLay
     source: part.image,
     sourceId: part.id,
     ...box,
+    rotation: 0,
     hidden: false,
     start: box,
   })
@@ -100,23 +104,25 @@ async function stageLayers(parts: Part[], pixelStyle: boolean): Promise<StageLay
   return parts.flatMap((p, i) => (cut[i] ? [layer(p, cut[i].image, cut[i])] : []))
 }
 
-/** Moves and resizes from where each layer was cut, as kept in the save */
+/** Moves, resizes and turns from where each layer was cut, as kept in the save */
 const moved = (l: StageLayer) => ({
   dx: l.x - l.start.x,
   dy: l.y - l.start.y,
   scale: l.w / l.start.w,
+  rotation: l.rotation,
   hidden: l.hidden,
   edits: l.edits ?? [],
   removed: l.removed,
 })
 
 /** A layer made ready again, put back where it was moved to, with its repaints */
-const placeAgain = (l: StageLayer, m: ReturnType<typeof moved>): StageLayer => ({
+const placeAgain = (l: StageLayer, m: Omit<ReturnType<typeof moved>, 'rotation'> & { rotation?: number }): StageLayer => ({
   ...l,
   x: l.x + m.dx,
   y: l.y + m.dy,
   w: l.w * m.scale,
   h: l.h * m.scale,
+  rotation: m.rotation ?? 0, // A save from before rotation has none
   hidden: m.hidden,
   edits: m.edits,
   removed: m.removed,
@@ -197,8 +203,14 @@ export default function LayersPage() {
   /** Saving the scene or its layers as files */
   const [exporting, setExporting] = useState<'scene' | 'layers' | null>(null)
   const stage = useRef<HTMLDivElement>(null)
-  /** The drag going on: moving a layer, or resizing it from its corner */
-  const drag = useRef<{ index: number; mode: 'move' | 'resize'; px: number; py: number; box: StageLayer } | null>(null)
+  /** The drag going on: moving a layer, resizing it from its corner, or turning it by its round handle */
+  const drag = useRef<{
+    index: number
+    mode: 'move' | 'resize' | 'rotate'
+    px: number
+    py: number
+    box: StageLayer
+  } | null>(null)
 
   useEffect(() => {
     if (!id) return
@@ -514,7 +526,7 @@ export default function LayersPage() {
     }
   }
 
-  const startDrag = (event: ReactPointerEvent, index: number, mode: 'move' | 'resize') => {
+  const startDrag = (event: ReactPointerEvent, index: number, mode: 'move' | 'resize' | 'rotate') => {
     if (index === 0) return // The background stays where it is
     event.preventDefault()
     event.stopPropagation()
@@ -526,16 +538,24 @@ export default function LayersPage() {
 
   const moveDrag = (event: ReactPointerEvent) => {
     const d = drag.current
-    const size = stage.current?.getBoundingClientRect()
-    if (!d || !size) return
+    const area = stage.current
+    const size = area?.getBoundingClientRect()
+    if (!d || !area || !size) return
     const dx = (event.clientX - d.px) / size.width
     const dy = (event.clientY - d.py) / size.height
     if (d.mode === 'move') {
       change(d.index, { x: d.box.x + dx, y: d.box.y + dy }, false)
-    } else {
+    } else if (d.mode === 'resize') {
       // From the bottom right corner, keeping the layer's shape
-      const scale = Math.max(MIN_SIZE / d.box.w, (d.box.w + dx) / d.box.w)
-      change(d.index, { w: d.box.w * scale, h: d.box.h * scale }, false)
+      change(d.index, resizedBox(d.box, d.box.rotation, dx, dy, MIN_SIZE), false)
+    } else {
+      // Turns about the centre of the layer's box, which sits inside the stage's border
+      const centre = {
+        x: size.left + area.clientLeft + (d.box.x + d.box.w / 2) * area.clientWidth,
+        y: size.top + area.clientTop + (d.box.y + d.box.h / 2) * area.clientHeight,
+      }
+      const rotation = rotatedBy(d.box.rotation, centre, { x: d.px, y: d.py }, { x: event.clientX, y: event.clientY })
+      change(d.index, { rotation }, false)
     }
   }
 
@@ -648,8 +668,8 @@ export default function LayersPage() {
                 <span className={notice ? styles.notice : styles.hint} role="status">
                   {notice ??
                     (arrangeOnly
-                      ? 'This act is drawn: its layers can be moved, resized, reordered and hidden'
-                      : 'Drag to move · drag the corner to resize · arrow keys nudge')}
+                      ? 'This act is drawn: its layers can be moved, resized, rotated, reordered and hidden'
+                      : 'Drag to move · drag the corner to resize · drag the round handle to rotate · arrow keys nudge')}
                 </span>
                 <div className={styles.tools}>
                   <Button onClick={undo} disabled={undoCount === 0} title="Undo (Ctrl+Z)">
@@ -658,7 +678,7 @@ export default function LayersPage() {
                   <Button onClick={redo} disabled={redoCount === 0} title="Redo (Ctrl+Y)">
                     ↷ Redo
                   </Button>
-                  <Button onClick={() => commit(layers.map((l) => ({ ...l, ...l.start, hidden: false })))}>
+                  <Button onClick={() => commit(layers.map((l) => ({ ...l, ...l.start, rotation: 0, hidden: false })))}>
                     Reset
                   </Button>
                   {!arrangeOnly && <Button onClick={splitAgain}>Split again</Button>}
@@ -683,7 +703,7 @@ export default function LayersPage() {
                   ref={stage}
                   className={styles.stage}
                   tabIndex={0}
-                  aria-label="The scene: drag a layer to move it, drag its corner to resize it, arrow keys nudge it"
+                  aria-label="The scene: drag a layer to move it, drag its corner to resize it, drag the round handle above it to rotate it, arrow keys nudge it"
                   onPointerDown={() => setSelected(null)}
                   onKeyDown={nudge}
                 >
@@ -692,7 +712,13 @@ export default function LayersPage() {
                       <div
                         key={l.name + i}
                         className={`${styles.layer} ${i === 0 ? styles.background : ''} ${selected === i ? styles.selected : ''}`}
-                        style={{ left: percent(l.x), top: percent(l.y), width: percent(l.w), height: percent(l.h) }}
+                        style={{
+                          left: percent(l.x),
+                          top: percent(l.y),
+                          width: percent(l.w),
+                          height: percent(l.h),
+                          transform: l.rotation ? `rotate(${l.rotation}deg)` : undefined,
+                        }}
                         onPointerDown={(e) => startDrag(e, i, 'move')}
                         onPointerMove={moveDrag}
                         onPointerUp={endDrag}
@@ -704,6 +730,16 @@ export default function LayersPage() {
                           draggable={false}
                           className={pixelStyle ? styles.pixel : undefined}
                         />
+                        {selected === i && i > 0 && (
+                          <span
+                            className={styles.turn}
+                            aria-hidden="true"
+                            onPointerDown={(e) => startDrag(e, i, 'rotate')}
+                            onPointerMove={moveDrag}
+                            onPointerUp={endDrag}
+                            onPointerCancel={endDrag}
+                          />
+                        )}
                         {selected === i && (
                           <span
                             className={styles.handle}

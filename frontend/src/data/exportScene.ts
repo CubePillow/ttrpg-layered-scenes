@@ -11,6 +11,8 @@ export type ExportLayer = {
   y: number
   w: number
   h: number
+  /** Turned clockwise about the centre of its box, in degrees */
+  rotation: number
   hidden: boolean
 }
 
@@ -39,13 +41,14 @@ async function draw(layers: ExportLayer[], size: Size, pixelStyle: boolean) {
   context.imageSmoothingEnabled = !pixelStyle
   for (const layer of layers) {
     const picture = await loadImage(layer.image)
-    context.drawImage(
-      picture,
-      layer.x * size.width,
-      layer.y * size.height,
-      layer.w * size.width,
-      layer.h * size.height,
-    )
+    const w = layer.w * size.width
+    const h = layer.h * size.height
+    // Turned about the centre of its box, as on the stage
+    context.save()
+    context.translate(layer.x * size.width + w / 2, layer.y * size.height + h / 2)
+    context.rotate((layer.rotation * Math.PI) / 180)
+    context.drawImage(picture, -w / 2, -h / 2, w, h)
+    context.restore()
   }
   return canvas
 }
