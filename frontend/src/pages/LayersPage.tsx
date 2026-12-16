@@ -896,8 +896,13 @@ export default function LayersPage() {
     drag.current = null
   }
 
-  /** Arrow keys nudge the selected layer; Shift moves it further */
+  /** Delete or Backspace deletes the selected part; arrow keys nudge the selected layer, and Shift moves it further */
   const nudge = (event: KeyboardEvent) => {
+    if ((event.key === 'Delete' || event.key === 'Backspace') && shapes.length > 0) {
+      event.preventDefault()
+      void cutSelection('delete')
+      return
+    }
     if (selected === null || selected === 0) return
     const step = event.shiftKey ? 0.05 : 0.01
     const moves: Record<string, [number, number]> = {
@@ -1089,7 +1094,7 @@ export default function LayersPage() {
                       <Chip
                         onClick={() => void cutSelection('delete')}
                         disabled={working || editing}
-                        title="Delete the selected part from this layer"
+                        title="Delete the selected part from this layer (Delete or Backspace)"
                         aria-label="Delete"
                         aria-pressed={undefined}
                       >

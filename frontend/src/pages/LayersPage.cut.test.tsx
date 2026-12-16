@@ -373,6 +373,16 @@ describe('cutting', () => {
     await waitFor(() => expect(savedLayers()[1].pictureId).toBe('cottage'))
   })
 
+  it('deletes the selected part with the Delete or Backspace key', async () => {
+    await selectOnCottage()
+    fireEvent.keyDown(screen.getByLabelText('The scene'), { key: 'Backspace' })
+    await waitFor(() => {
+      expect(savedLayers()[1].cuts).toEqual(['part removed'])
+      expect(savedLayers()[1].pictureId).toBe('new-1')
+    })
+    expect(vi.mocked(bakeSelection).mock.calls[0][4]).toBe('delete')
+  })
+
   it('changes nothing when the selection holds nothing or is the whole layer', async () => {
     await selectOnCottage()
     vi.mocked(bakeSelection).mockResolvedValueOnce('nothing')
