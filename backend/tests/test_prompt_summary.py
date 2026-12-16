@@ -86,7 +86,7 @@ def summarize(**body):
 
 def test_contributions_from_several_players_become_one_prompt(gemini):
     prompt = (
-        "cartoon illustration, flat colours, clean outlines. At dusk, Mira the wizard stands on an old stone bridge "
+        "cartoon illustration, flat colours, clean outlines. At dusk, a wizard stands on an old stone bridge "
         "hung with lanterns, raising a glowing staff, while a river rushes below and a small fox watches from the reeds."
     )
     fake = gemini({"prompt": prompt, "conflicts": []})
@@ -97,11 +97,9 @@ def test_contributions_from_several_players_become_one_prompt(gemini):
     assert r.json() == {"prompt": prompt, "conflicts": [], "model": "gemini-3.5-flash-lite"}
     sent = fake.calls[0]
     assert sent["model"] == "gemini-3.5-flash-lite"
-    # Every player's words reach the model, numbered, with their hero, plus the style and the story
-    for text in ("Player 1 (Mira, the wizard)", "Player 2 (Bram, the ranger)", "Player 3 (Tova, the bard)"):
-        assert text in sent["contents"]
-    for part in PARTY:
-        assert part["text"] in sent["contents"]
+    # Every player's words reach the model, numbered, plus the style and the story
+    for number, part in enumerate(PARTY, 1):
+        assert f"Player {number}: {part['text']}" in sent["contents"]
     assert "cartoon illustration, flat colours, clean outlines" in sent["contents"]
     assert "The Ashen Lantern" in sent["contents"]
     # A structured answer is asked for, with rules against inventing and against plain joining
@@ -112,6 +110,22 @@ def test_contributions_from_several_players_become_one_prompt(gemini):
     assert "name no art style" in sent["config"].system_instruction  # The game adds its own look
     assert sent["config"].thinking_config.thinking_level == "MINIMAL"  # Faster
     assert fake.tried == ["gemini-3.5-flash-lite"]  # No fallback needed
+
+
+def test_hero_names_and_classes_never_reach_the_model():
+    request = prompt_summary.SummarizeRequest(contributions=[
+        contribution("h1", "Ithandor", "There is a bear being chased by a dragon in the woods, at nighttime.", "wizard"),
+        contribution("h2", "Seraphine", "The moon is full.", "paladin"),
+        contribution("h1", "Ithandor", "The bear is brown."),
+    ])
+
+    text, numbers = prompt_summary.build_request(request)
+
+    for word in ("Ithandor", "Seraphine", "wizard", "paladin"):
+        assert word.lower() not in text.lower()
+    assert "Player 1: There is a bear" in text and "Player 2: The moon is full." in text
+    assert "Player 1: The bear is brown." in text  # The same player keeps the same number
+    assert numbers == {"h1": 1, "h2": 2}  # The disagreement list is still built from these numbers
 
 
 def test_the_key_models_and_timeout_come_from_the_environment(gemini, monkeypatch):
@@ -318,6 +332,8 @@ def test_an_unusable_answer_is_an_error(gemini, answer):
         {"contributions": [contribution(f"h{i}", "P", "text") for i in range(7)]},
         {"contributions": PARTY, "style": "photo"},
         {"contributions": PARTY, "story_context": "x" * 2001},
+        {"contributions": PARTY, "mode": "vote"},
+        {"contributions": [contribution("group", "Group", "x" * 2000, "") for _ in range(7)], "mode": "group"},
     ],
 )
 def test_empty_or_too_large_requests_are_refused_before_any_call(gemini, body):
@@ -325,3 +341,55 @@ def test_empty_or_too_large_requests_are_refused_before_any_call(gemini, body):
     r = client.post("/api/prompts/summarize", json=body)
     assert r.status_code == 422
     assert fake.calls == []
+
+
+GROUP_TALK = [
+    contribution("group", "Group", "ok so it's night, in the woods, there's a bear, no wait a wolf", ""),
+    contribution("group", "Group", "yeah a wolf. who has the pizza. and a dragon chasing it", ""),
+]
+
+
+def test_a_group_discussion_is_sent_as_one_transcript_with_its_own_instruction(gemini):
+    prompt = "At night in the woods, a dragon chases a wolf."
+    # Conflicts the model gives anyway are dropped: the group's latest version is in the prompt
+    stray = {"topic": "animal", "placeholder": "wolf", "alternatives": [
+        {"players": [1], "text": "bear"}, {"players": [2], "text": "wolf"}]}
+    fake = gemini({"prompt": prompt, "conflicts": [stray]})
+
+    r = summarize(contributions=GROUP_TALK, mode="group", story_context="The Ashen Lantern")
+
+    assert r.status_code == 200
+    assert r.json() == {"prompt": prompt, "conflicts": [], "model": "gemini-3.5-flash-lite"}
+    sent = fake.calls[0]
+    assert sent["config"].system_instruction == prompt_summary.GROUP_INSTRUCTIONS
+    assert "latest version" in sent["config"].system_instruction
+    assert "off-topic" in sent["config"].system_instruction
+    assert "Transcript of the group's discussion:" in sent["contents"]
+    assert " ".join(c["text"] for c in GROUP_TALK) in sent["contents"]
+    assert "Player 1" not in sent["contents"] and "Group" not in sent["contents"].replace("group's", "")
+    assert "The Ashen Lantern" in sent["contents"]
+
+
+def test_without_a_mode_the_players_instruction_is_used(gemini):
+    fake = gemini({"prompt": "A bridge.", "conflicts": []})
+    assert summarize().status_code == 200
+    assert fake.calls[0]["config"].system_instruction == prompt_summary.INSTRUCTIONS
+    assert "Disagreements:" in prompt_summary.INSTRUCTIONS and "Disagreements:" not in prompt_summary.GROUP_INSTRUCTIONS
+
+
+def test_a_group_discussion_may_be_longer_than_the_players_texts(gemini):
+    gemini({"prompt": "A long scene.", "conflicts": []})
+    long_talk = [contribution("group", "Group", "x" * 2000, "") for _ in range(5)]  # 10000 characters
+    assert summarize(contributions=long_talk).status_code == 422
+    assert summarize(contributions=long_talk, mode="group").status_code == 200
+
+
+def test_hero_names_stay_out_of_a_group_transcript():
+    request = prompt_summary.SummarizeRequest(mode="group", contributions=[
+        contribution("group", "Group", "a bear chased by a dragon", ""),
+        contribution("h1", "Ithandor", "at night", "wizard"),  # Typed into the same act by one player
+    ])
+    text, numbers = prompt_summary.build_request(request)
+    assert "Ithandor" not in text and "wizard" not in text
+    assert "a bear chased by a dragon at night" in text
+    assert numbers == {}

@@ -55,6 +55,8 @@ export const actStart = (play: PlaySave | null | undefined, number: number) =>
 /** Where the act being played stands: still being written, or drawn */
 export type ActState = 'writing' | 'drawn'
 
+export type InputMode = 'players' | 'group'
+
 export type PlaySave = {
   /** The act being played, from 1 */
   act?: number
@@ -63,6 +65,8 @@ export type PlaySave = {
   actState?: ActState
   /** The gamemaster's direction for the players' story contributions */
   gmDirection?: string
+  /** How the story page takes the act: each player on their own, or the whole table talking at one device */
+  inputMode?: InputMode
   story?: StoryPiece[]
   /** The AI summary of the act being played (drawing page), as the players edited it, and whether it is drawn */
   scenePrompt?: ScenePrompt

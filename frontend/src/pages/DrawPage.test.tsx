@@ -129,6 +129,26 @@ describe('summarizing', () => {
     await waitFor(() => expect(stored()).toMatchObject({ act: 1, text: SUMMARY.prompt, selected: true, source: story }))
   })
 
+  it('sends a whole-table discussion as one transcript in group mode', async () => {
+    const talk = [{ heroId: 'group', text: 'a bear, no, a wolf\nand a dragon chasing it' }]
+    saves.s1.play = { act: 1, actState: 'writing', inputMode: 'group', story: talk }
+    answer = () => json({ prompt: 'A dragon chases a wolf.', conflicts: [], model: SUMMARY.model })
+    render(<DrawPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /Summarize with AI/ }))
+
+    await waitFor(() => expect(summaryField().value).toBe('A dragon chases a wolf.'))
+    expect(summaryCalls).toEqual([
+      {
+        contributions: [
+          { player_id: 'group', player_name: 'Group', character: '', text: 'a bear, no, a wolf and a dragon chasing it' },
+        ],
+        story_context: 'Story title: The Ashen Lantern.',
+        mode: 'group',
+      },
+    ])
+  })
+
   it('says that Gemini is busy when the answer takes long', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let finish!: () => void

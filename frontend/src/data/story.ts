@@ -5,6 +5,9 @@
 
 export type StoryPiece = { heroId: string; text: string }
 
+/** The author of what the whole table says together in "Whole table" mode; it is shown in a neutral colour */
+export const GROUP_AUTHOR = 'group'
+
 export const storyText = (pieces: StoryPiece[]) => pieces.map((p) => p.text).join('')
 
 /** Joins neighbouring pieces by the same hero and drops empty ones. */

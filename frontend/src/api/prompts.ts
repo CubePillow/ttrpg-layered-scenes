@@ -13,7 +13,13 @@ export type PromptConflict = {
 
 export type Summary = { prompt: string; conflicts: PromptConflict[]; model: string }
 
-export type SummaryRequest = { contributions: Contribution[]; style?: ArtStyleId; story_context?: string }
+export type SummaryRequest = {
+  contributions: Contribution[]
+  style?: ArtStyleId
+  story_context?: string
+  /** group: the contributions are a transcript of the whole table talking, not separate descriptions */
+  mode?: 'players' | 'group'
+}
 
 /** Asks the backend for a summary. Throws an Error whose message can be shown to the players. */
 export async function summarizeContributions(request: SummaryRequest, signal?: AbortSignal): Promise<Summary> {

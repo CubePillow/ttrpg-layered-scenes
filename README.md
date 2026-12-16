@@ -208,7 +208,7 @@ KAGGLE_AUTO_CONNECT=0 uvicorn main:app --reload           # macOS / Linux
 | `POST /api/images/from-sketch` | Generate a picture from a sketch and text | SDXL-Turbo |
 | `POST /api/images/split` | Split a picture into layers | Qwen-Image-2.1 |
 | `POST /api/layers/edit` | Edit one layer with text | Qwen-Image-2.1 |
-| `POST /api/prompts/summarize` | Combine the players' contributions into one picture prompt, with any disagreements | Gemini 3.5 Flash-Lite (needs `GEMINI_API_KEY`, see step 5) |
+| `POST /api/prompts/summarize` | Combine the players' contributions into one picture prompt, with any disagreements; with `mode: "group"`, keep what the whole table agreed on in a recorded discussion | Gemini 3.5 Flash-Lite (needs `GEMINI_API_KEY`, see step 5) |
 | `POST /pixelize` | Give all layers the same pixel grid and colour palette | – |
 | `GET /api/games` | Get all games | – |
 | `GET /api/games/{id}` | Get one game and its players | – |
