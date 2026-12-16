@@ -123,8 +123,8 @@ Rules:
 - Translate contributions that are not in English.
 - Start with the art style words given, if any, followed by a period. If none are given, name no art style,
   medium or rendering look at all (no "oil painting", "photo", "pixel art"): the game adds its own look.
-- Name the player heroes by their visible look (for example "a red-cloaked wizard") as well as their name, since the
-  image model does not know who they are.
+- Name only the characters the players wrote about, in the players' own words. Do not add the players' names,
+  hero names or hero classes unless a player wrote them in the text.
 - Put the most important things first and keep it under 40 words: the image model reads only about 55 words,
   and a fixed look of about 10 words is put in front of the prompt.
 - No introduction, explanation, quotes or lists: only the prompt itself.
@@ -143,9 +143,9 @@ def build_request(request: SummarizeRequest) -> tuple[str, dict[str, int]]:
     numbers: dict[str, int] = {}
     lines = []
     for contribution in request.contributions:
+        # Only the number and the words: a player's or hero's name here ends up in the picture although nobody wrote it
         number = numbers.setdefault(contribution.player_id, len(numbers) + 1)
-        hero = f", the {contribution.character}" if contribution.character else ""
-        lines.append(f"Player {number} ({contribution.player_name}{hero}): {contribution.text}")
+        lines.append(f"Player {number}: {contribution.text}")
     parts = []
     if request.style:
         parts.append(f"Art style words: {STYLE_WORDS[request.style]}")

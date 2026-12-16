@@ -86,7 +86,7 @@ def summarize(**body):
 
 def test_contributions_from_several_players_become_one_prompt(gemini):
     prompt = (
-        "cartoon illustration, flat colours, clean outlines. At dusk, Mira the wizard stands on an old stone bridge "
+        "cartoon illustration, flat colours, clean outlines. At dusk, a wizard stands on an old stone bridge "
         "hung with lanterns, raising a glowing staff, while a river rushes below and a small fox watches from the reeds."
     )
     fake = gemini({"prompt": prompt, "conflicts": []})
@@ -97,11 +97,9 @@ def test_contributions_from_several_players_become_one_prompt(gemini):
     assert r.json() == {"prompt": prompt, "conflicts": [], "model": "gemini-3.5-flash-lite"}
     sent = fake.calls[0]
     assert sent["model"] == "gemini-3.5-flash-lite"
-    # Every player's words reach the model, numbered, with their hero, plus the style and the story
-    for text in ("Player 1 (Mira, the wizard)", "Player 2 (Bram, the ranger)", "Player 3 (Tova, the bard)"):
-        assert text in sent["contents"]
-    for part in PARTY:
-        assert part["text"] in sent["contents"]
+    # Every player's words reach the model, numbered, plus the style and the story
+    for number, part in enumerate(PARTY, 1):
+        assert f"Player {number}: {part['text']}" in sent["contents"]
     assert "cartoon illustration, flat colours, clean outlines" in sent["contents"]
     assert "The Ashen Lantern" in sent["contents"]
     # A structured answer is asked for, with rules against inventing and against plain joining
@@ -112,6 +110,22 @@ def test_contributions_from_several_players_become_one_prompt(gemini):
     assert "name no art style" in sent["config"].system_instruction  # The game adds its own look
     assert sent["config"].thinking_config.thinking_level == "MINIMAL"  # Faster
     assert fake.tried == ["gemini-3.5-flash-lite"]  # No fallback needed
+
+
+def test_hero_names_and_classes_never_reach_the_model():
+    request = prompt_summary.SummarizeRequest(contributions=[
+        contribution("h1", "Ithandor", "There is a bear being chased by a dragon in the woods, at nighttime.", "wizard"),
+        contribution("h2", "Seraphine", "The moon is full.", "paladin"),
+        contribution("h1", "Ithandor", "The bear is brown."),
+    ])
+
+    text, numbers = prompt_summary.build_request(request)
+
+    for word in ("Ithandor", "Seraphine", "wizard", "paladin"):
+        assert word.lower() not in text.lower()
+    assert "Player 1: There is a bear" in text and "Player 2: The moon is full." in text
+    assert "Player 1: The bear is brown." in text  # The same player keeps the same number
+    assert numbers == {"h1": 1, "h2": 2}  # The disagreement list is still built from these numbers
 
 
 def test_the_key_models_and_timeout_come_from_the_environment(gemini, monkeypatch):
