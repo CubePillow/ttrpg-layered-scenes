@@ -9,13 +9,18 @@ import {
 } from 'react'
 import PixelScene from '../components/pixel-scene/PixelScene'
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   CloseIcon,
+  DownloadIcon,
   EyeIcon,
   LassoIcon,
   MoveIcon,
   RectangleIcon,
+  RedoIcon,
   ScissorsIcon,
   TrashIcon,
+  UndoIcon,
 } from '../components/ui/PixelIcons'
 import {
   ActSteps,
@@ -999,10 +1004,10 @@ export default function LayersPage() {
               <div className={styles.toolbar}>
                 <div className={styles.tools}>
                   <Button onClick={undo} disabled={undoCount === 0} title="Undo (Ctrl+Z)">
-                    ↶ Undo
+                    <UndoIcon />
                   </Button>
                   <Button onClick={redo} disabled={redoCount === 0} title="Redo (Ctrl+Y)">
-                    ↷ Redo
+                    <RedoIcon />
                   </Button>
                   {!arrangeOnly && (
                     <Button
@@ -1016,15 +1021,29 @@ export default function LayersPage() {
                     onClick={() => void exportAs('scene')}
                     disabled={exporting !== null}
                     title="Save the scene as it looks now, as one PNG"
+                    aria-label="Export PNG"
                   >
-                    {exporting === 'scene' ? 'Saving…' : '⤓ Export PNG'}
+                    {exporting === 'scene' ? (
+                      'Saving…'
+                    ) : (
+                      <>
+                        <DownloadIcon /> (PNG)
+                      </>
+                    )}
                   </Button>
                   <Button
                     onClick={() => void exportAs('layers')}
                     disabled={exporting !== null}
                     title="Save every shown layer as its own PNG, in one ZIP"
+                    aria-label="Export layers"
                   >
-                    {exporting === 'layers' ? 'Saving…' : '⤓ Export layers'}
+                    {exporting === 'layers' ? (
+                      'Saving…'
+                    ) : (
+                      <>
+                        <DownloadIcon /> (ZIP)
+                      </>
+                    )}
                   </Button>
                 </div>
               </div>
@@ -1299,22 +1318,22 @@ export default function LayersPage() {
                               <button
                                 type="button"
                                 className={styles.eye}
-                                aria-label={`Move ${l.name} to the front`}
-                                title="Further to the front"
-                                disabled={i === layers.length - 1}
-                                onClick={() => reorder(i, 1)}
-                              >
-                                ▲
-                              </button>
-                              <button
-                                type="button"
-                                className={styles.eye}
                                 aria-label={`Move ${l.name} to the back`}
                                 title="Further to the back"
                                 disabled={i === 1}
                                 onClick={() => reorder(i, -1)}
                               >
-                                ▼
+                                <ArrowUpIcon />
+                              </button>
+                              <button
+                                type="button"
+                                className={styles.eye}
+                                aria-label={`Move ${l.name} to the front`}
+                                title="Further to the front"
+                                disabled={i === layers.length - 1}
+                                onClick={() => reorder(i, 1)}
+                              >
+                                <ArrowDownIcon />
                               </button>
                             </>
                           )}

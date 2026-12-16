@@ -48,3 +48,29 @@ export const EyeIcon = ({ open }: { open: boolean }) =>
       <path d="M6 6h2v2H6zM4 4h2v2H4zM2 2h2v2H2zm12 12h2v2h-2zm2 2h2v2h-2zm2 2h2v2h-2zm2 2h2v2h-2z" />
     </PixelIcon>
   )
+
+export const UndoIcon = () => <PixelIcon d="M18 20h-6v-2h6zm2-2h-2v-8h2zm-10-4H8v-2H6v-2H4V8h2V6h2V4h2v4h8v2h-8z" />
+
+export const RedoIcon = () => (
+  <PixelIcon>
+    <path d="M20 8H6v2h14zM4 10h2v8H4zm2 8h6v2H6z" />
+    <path d="M18 6h-2v6h2zm-2-2h-2v8h2zm0 8h-2v2h2z" />
+  </PixelIcon>
+)
+
+export const DownloadIcon = () => (
+  <PixelIcon>
+    <path d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3z" />
+    <path d="M7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2z" />
+    <path d="M15 11v2h2v-2z" />
+  </PixelIcon>
+)
+
+export const ArrowUpIcon = () => (
+  <PixelIcon>
+    <path d="M11 20h2V4h-2zm2-12h2V6h-2zm2 2h2V8h-2zm2 2h2v-2h-2zm-6-4H9V6h2z" />
+    <path d="M15 10H7V8h8zm2 2H5v-2h12z" />
+  </PixelIcon>
+)
+
+export const ArrowDownIcon = () => <PixelIcon d="M13 12h6v2h-2v2h-2v2h-2v2h-2v-2H9v-2H7v-2H5v-2h6V4h2z" />

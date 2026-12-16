@@ -330,10 +330,12 @@ describe('cutting', () => {
     await selectOnCottage()
     fireEvent.click(button('Delete'))
 
-    await waitFor(() => expect(savedLayers()[1].cuts).toEqual(['part removed']))
+    await waitFor(() => {
+      expect(savedLayers()[1].cuts).toEqual(['part removed'])
+      expect(savedLayers()[1].pictureId).toBe('new-1') // A new picture: the layer without the part
+    })
     expect(names()).toEqual(['Background', 'cottage', 'fox'])
     expect(vi.mocked(bakeSelection).mock.calls[0][4]).toBe('delete')
-    expect(savedLayers()[1].pictureId).toBe('new-1') // A new picture: the layer without the part
     expect(JSON.stringify(saves.s1.play!.story)).toContain('cottage: part removed.')
     fireEvent.click(button(/Undo/))
     await waitFor(() => expect(savedLayers()[1].pictureId).toBe('cottage'))
