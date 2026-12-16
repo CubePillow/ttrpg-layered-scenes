@@ -163,10 +163,11 @@
   text-align: center;
 }
 
-/* Three versions as framed cards, like cards laid on the table */
+/* The variants as framed cards, like cards laid on the table: three fill the row, fewer stay centred, five shrink */
 .candidates {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(var(--variants, 3), minmax(0, 250px));
+  justify-content: center;
   gap: 16px;
 }
 

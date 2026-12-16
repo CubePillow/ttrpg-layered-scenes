@@ -5,6 +5,7 @@
 import type { ArtStyleId } from './artStyles'
 import type { Hero } from './heroes'
 import type { ScenePrompt } from './aiPrompt'
+import type { Settings } from './settings'
 import type { StoryPiece } from './story'
 
 export const SAVE_VERSION = 2
@@ -76,6 +77,8 @@ export type Save = {
   phase: SavePhase
   setup: SetupSave
   play: PlaySave | null
+  /** The table's settings (settings menu); an old save has none, which means the defaults */
+  settings?: Settings
 }
 
 /** What the Load story page shows about each save. */
