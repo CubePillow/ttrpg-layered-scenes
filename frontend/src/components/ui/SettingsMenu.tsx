@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { FEATURES } from '../../data/features'
 import type { Settings } from '../../data/settings'
 import Button from './Button'
+import { SlidersIcon } from './PixelControlIcons'
 import styles from './SettingsMenu.module.css'
 
 type Props = {
@@ -30,8 +31,14 @@ export default function SettingsMenu({ settings, onChange }: Props) {
 
   return (
     <span ref={root} className={styles.root}>
-      <Button aria-expanded={open} aria-haspopup="true" title="Table settings" onClick={() => setOpen(!open)}>
-        <span aria-hidden="true">⚙</span>
+      <Button
+        className={styles.gear}
+        aria-expanded={open}
+        aria-haspopup="true"
+        title="Table settings"
+        onClick={() => setOpen(!open)}
+      >
+        <SlidersIcon />
         <span className={styles.sr}>Table settings</span>
       </Button>
       {open && (

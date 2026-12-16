@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { MAX_VARIANTS, MIN_VARIANTS } from '../../data/settings'
 import Button from '../ui/Button'
+import { MinusIcon, PlusIcon } from '../ui/PixelControlIcons'
 import styles from './DrawButton.module.css'
 
 type Props = {
@@ -35,7 +36,7 @@ export default function DrawButton({ children, onClick, disabled, title, variant
         disabled={locked || value <= MIN_VARIANTS}
         onClick={() => onChange(value - 1)}
       >
-        −
+        <MinusIcon />
       </button>
       <button
         type="button"
@@ -45,7 +46,7 @@ export default function DrawButton({ children, onClick, disabled, title, variant
         disabled={locked || value >= MAX_VARIANTS}
         onClick={() => onChange(value + 1)}
       >
-        +
+        <PlusIcon />
       </button>
     </span>
   )

@@ -3,6 +3,19 @@
   display: inline-flex;
 }
 
+.gear {
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+}
+
+.gear svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
 .sr {
   position: absolute;
   width: 1px;
