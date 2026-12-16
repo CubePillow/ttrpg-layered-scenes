@@ -163,16 +163,21 @@
   text-align: center;
 }
 
-/* The variants as framed cards, like cards laid on the table: three fill the row, fewer stay centred, five shrink */
+/* The variants as framed cards, like cards laid on the table: 1 to 3 in a row, 4 as two by two, 5 as three over two,
+   every row centred and every card the same size */
 .candidates {
-  display: grid;
-  grid-template-columns: repeat(var(--variants, 3), minmax(0, 250px));
+  --gap: 16px;
+  display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  gap: 16px;
+  gap: var(--gap);
 }
 
+/* A card is one share of the row, at most 250 px wide */
 .figure {
   position: relative;
+  flex: 0 0 calc((100% - var(--gap) * (var(--columns, 3) - 1)) / var(--columns, 3));
+  max-width: 250px;
   margin: 0;
   padding-top: 12px;
 }
@@ -277,8 +282,9 @@
 }
 
 @media (max-width: 560px) {
-  .candidates {
-    grid-template-columns: 1fr;
+  .figure {
+    flex-basis: 100%;
+    max-width: none;
   }
 }
 

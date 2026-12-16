@@ -18,6 +18,9 @@ import styles from './DrawPage.module.css'
 /** SDXL-Turbo reads about 75 tokens, a little over 50 words; the rest of a longer prompt is cut off */
 const PROMPT_WORDS = 55
 
+/** Cards per row: 1, 2 and 3 in one row, 4 as two by two, 5 as three over two */
+const columnsFor = (count: number) => (count <= 3 ? Math.max(1, count) : count === 4 ? 2 : 3)
+
 const saveId = () => new URLSearchParams(window.location.search).get('save')
 const wordCount = (text: string) => text.split(/\s+/).filter(Boolean).length
 
@@ -340,7 +343,7 @@ export default function DrawPage() {
                 <div
                   className={styles.candidates}
                   aria-label="Pick a variant"
-                  style={{ ['--variants' as string]: candidates.length }}
+                  style={{ ['--columns' as string]: columnsFor(candidates.length) }}
                 >
                   {candidates.map((c, i) => (
                     <figure key={c.seed} className={styles.figure}>
