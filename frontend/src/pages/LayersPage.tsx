@@ -279,8 +279,6 @@ export default function LayersPage() {
   const [selected, setSelected] = useState<number | null>(null)
   const [splitting, setSplitting] = useState(false)
   /** A short message in the toolbar, such as what was just deleted */
-  const [notice, setNotice] = useState<string | null>(null)
-  const noticeTimer = useRef<number | undefined>(undefined)
   /** Changing the selected layer by a text instruction */
   const [editText, setEditText] = useState('')
   const [editing, setEditing] = useState(false)
@@ -571,18 +569,8 @@ export default function LayersPage() {
       .map((l, i) => (i === 0 ? { ...l, removed: [...(l.removed ?? []), layers[index].name] } : l))
     commit(next)
     void keepAct(next) // Kept at once, like a repaint, so the text and prompt follow
-    // Keep a layer selected, so the side panel stays; the note says how to get the deleted one back
+    // Keep a layer selected, so the side panel stays
     setSelected(next.length > 1 ? Math.min(index, next.length - 1) : null)
-    setNotice(`Deleted ${layers[index].name}. Undo brings it back.`)
-    window.clearTimeout(noticeTimer.current)
-    noticeTimer.current = window.setTimeout(() => setNotice(null), 4000)
-  }
-
-  /** A short message in the toolbar that goes away by itself */
-  const flash = (message: string) => {
-    setNotice(message)
-    window.clearTimeout(noticeTimer.current)
-    noticeTimer.current = window.setTimeout(() => setNotice(null), 4000)
   }
 
   const chosen = selected !== null ? layers[selected] : undefined
@@ -616,14 +604,7 @@ export default function LayersPage() {
     setError(null)
     try {
       const baked = await bakeSelection(old.source, old, shapes, pixelStyle ? PIXEL_BLOCK : 1, wanted, change)
-      if (typeof baked === 'string') {
-        flash(
-          baked === 'nothing'
-            ? 'The selection holds nothing of this layer.'
-            : 'That is the whole layer. To remove a layer, use its bin.',
-        )
-        return
-      }
+      if (typeof baked === 'string') return // Nothing of this layer selected, or all of it: nothing to change
       const entries: Entry[] = layers.map((l, i) =>
         i === index
           ? {
@@ -654,9 +635,6 @@ export default function LayersPage() {
       } else if (wanted === 'split') {
         setSelected(index + 1)
         setEditText('')
-        flash(`Cut out ${name}. Undo brings the part back.`)
-      } else {
-        flash('Deleted the selected part. Undo brings it back.')
       }
     } catch (failure) {
       setError((failure as Error).message)
@@ -749,10 +727,7 @@ export default function LayersPage() {
     if (tool === 'move' || working || arrangeOnly) return
     event.preventDefault()
     event.stopPropagation()
-    if (selected === null) {
-      flash('Pick the layer to select from, in the list, first.')
-      return
-    }
+    if (selected === null) return // Select from a layer picked in the list
     event.currentTarget.setPointerCapture(event.pointerId)
     const op = event.shiftKey ? 'add' : event.ctrlKey || event.metaKey ? 'subtract' : null
     const start = pointOf(event)
@@ -811,10 +786,8 @@ export default function LayersPage() {
       const baseName = `${fileSafe(save?.setup.title ?? 'scene')}-act-${act}`
       if (kind === 'scene') {
         await exportScenePng(layers, size, pixelStyle, baseName)
-        flash('Saved the scene as a PNG.')
       } else {
         await exportLayersZip(layers, size, pixelStyle, baseName)
-        flash('Saved every shown layer as a PNG, in one ZIP.')
       }
     } catch {
       setError('The export did not work. Please try again.')
@@ -1015,11 +988,6 @@ export default function LayersPage() {
           ) : (
             <>
               <div className={styles.toolbar}>
-                {notice && (
-                  <span className={styles.notice} role="status">
-                    {notice}
-                  </span>
-                )}
                 <div className={styles.tools}>
                   <Button onClick={undo} disabled={undoCount === 0} title="Undo (Ctrl+Z)">
                     ↶ Undo

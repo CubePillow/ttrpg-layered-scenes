@@ -456,11 +456,6 @@
   border-top: 2px solid rgba(255, 255, 255, 0.1);
 }
 
-.notice {
-  font-size: 0.8rem;
-  color: var(--accent-hot);
-}
-
 /* The selection tools: the tool buttons, then what can be done with the selected part */
 .toolRow {
   display: flex;

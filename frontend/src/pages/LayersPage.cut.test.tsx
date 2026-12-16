@@ -151,12 +151,6 @@ const box = () => {
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
 }
 const expectBox = (want: number[]) => box().forEach((n, i) => expect(Math.abs(n - want[i])).toBeLessThan(0.005))
-/** What the toolbar and the save indicator say */
-const said = () =>
-  screen
-    .getAllByRole('status')
-    .map((e) => e.textContent)
-    .join(' ')
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
 
 /** Opens the act, picks the cottage and draws a rectangle on it */
@@ -221,13 +215,12 @@ describe('selecting', () => {
     expectBox([0.1, 0.1, 0.4, 0.4])
   })
 
-  it('asks for a layer first when none is picked', async () => {
+  it('selects nothing when no layer is picked', async () => {
     render(<LayersPage />)
     await screen.findByRole('button', { name: 'cottage' })
     fireEvent.click(button('Rectangle'))
     drag(outline(), [10, 10], [50, 50])
     expect(outlines()).toBe(0)
-    expect(said()).toMatch(/Pick the layer/)
   })
 
   it('has no tools and no rename in an act that is drawn already', async () => {
@@ -334,14 +327,14 @@ describe('cutting', () => {
     await waitFor(() => expect(savedLayers()[1].pictureId).toBe('cottage'))
   })
 
-  it('says so, and changes nothing, when the selection holds nothing or is the whole layer', async () => {
+  it('changes nothing when the selection holds nothing or is the whole layer', async () => {
     await selectOnCottage()
     vi.mocked(bakeSelection).mockResolvedValueOnce('nothing')
     fireEvent.click(button('Cut to new layer'))
-    await waitFor(() => expect(said()).toMatch(/holds nothing/))
+    await waitFor(() => expect(bakeSelection).toHaveBeenCalledTimes(1))
     vi.mocked(bakeSelection).mockResolvedValueOnce('all')
     fireEvent.click(button('Delete'))
-    await waitFor(() => expect(said()).toMatch(/whole layer/))
+    await waitFor(() => expect(bakeSelection).toHaveBeenCalledTimes(2))
     expect(names()).toEqual(['Background', 'cottage', 'fox'])
     expect(pixelized).toHaveLength(1) // Only the one when the act was opened
     expect(outlines()).toBe(1) // Still selected
