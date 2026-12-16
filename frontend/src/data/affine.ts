@@ -85,3 +85,16 @@ export function placeLike(layer: Frame & { start: Cut }, cut: Cut): Frame {
   const h = (cut.h * layer.h) / layer.start.h
   return { x: centre.x - w / 2, y: centre.y - h / 2, w, h, rotation: layer.rotation, flipped: layer.flipped }
 }
+
+/** The smallest upright box (x0, y0, x1, y1, on the stage) round a frame, with its turn */
+export function frameBounds(frame: Frame) {
+  const corners = [
+    { x: 0, y: 0 },
+    { x: 1, y: 0 },
+    { x: 0, y: 1 },
+    { x: 1, y: 1 },
+  ].map((corner) => apply(frameAffine(frame), corner))
+  const xs = corners.map((c) => c.x)
+  const ys = corners.map((c) => c.y)
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }
+}

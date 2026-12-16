@@ -27,7 +27,7 @@ import { actStart, loadSave, storeSave, type ActSave, type Save } from '../data/
 import { editStory, splitStory, storyText, type StoryPiece } from '../data/story'
 import { exportLayersZip, exportScenePng, fileSafe, pictureSize } from '../data/exportScene'
 import { resizedBox, rotatedBy } from '../data/layerTransform'
-import { apply, frameChange, placeLike, type Frame, type Point } from '../data/affine'
+import { apply, frameBounds, frameChange, placeLike, type Frame, type Point } from '../data/affine'
 import { bakeSelection, previewSelection, type Shape } from '../data/layerCut'
 import styles from './LayersPage.module.css'
 
@@ -673,20 +673,31 @@ export default function LayersPage() {
     const dx = (event.clientX - g.px) / size.width
     const dy = (event.clientY - g.py) / size.height
     const box = g.frame
+    let next: Frame
     if (g.mode === 'move') {
-      g.latest = { ...box, x: box.x + dx, y: box.y + dy }
+      // The picture is all there is to keep a part in: the part stops at its edge instead of being cut off by it
+      const b = frameBounds(box)
+      next = {
+        ...box,
+        x: box.x + Math.min(1 - b.x1, Math.max(-b.x0, dx)),
+        y: box.y + Math.min(1 - b.y1, Math.max(-b.y0, dy)),
+      }
     } else if (g.mode === 'resize') {
-      g.latest = { ...box, ...resizedBox(box, box.rotation, dx, dy, MIN_PART) }
+      next = { ...box, ...resizedBox(box, box.rotation, dx, dy, MIN_PART) }
     } else {
       const centre = {
         x: size.left + area.clientLeft + (box.x + box.w / 2) * area.clientWidth,
         y: size.top + area.clientTop + (box.y + box.h / 2) * area.clientHeight,
       }
-      g.latest = {
+      next = {
         ...box,
         rotation: rotatedBy(box.rotation, centre, { x: g.px, y: g.py }, { x: event.clientX, y: event.clientY }),
       }
     }
+    // Resizing and turning stop where the part would reach past the picture (a little give for rounding)
+    const b = frameBounds(next)
+    const e = 1e-6
+    if (g.mode === 'move' || (b.x0 >= -e && b.y0 >= -e && b.x1 <= 1 + e && b.y1 <= 1 + e)) g.latest = next
     setLifted(g.latest)
   }
 

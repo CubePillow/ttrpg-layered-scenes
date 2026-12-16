@@ -3,6 +3,7 @@ import {
   apply,
   compose,
   frameAffine,
+  frameBounds,
   frameChange,
   IDENTITY,
   imageAffine,
@@ -121,5 +122,18 @@ describe('placeLike', () => {
     const centre = apply(frameAffine(piece), { x: 0.5, y: 0.5 })
     expect(centre.x).toBeCloseTo(where.x)
     expect(centre.y).toBeCloseTo(where.y)
+  })
+})
+
+describe('frameBounds', () => {
+  it('is the frame itself when upright', () => {
+    const b = frameBounds({ x: 0.1, y: 0.2, w: 0.3, h: 0.4, rotation: 0, flipped: true })
+    expect([b.x0, b.y0, b.x1, b.y1].map((n) => Math.round(n * 1e6) / 1e6)).toEqual([0.1, 0.2, 0.4, 0.6])
+  })
+
+  it('grows round a turned frame, about its centre', () => {
+    const b = frameBounds({ x: 0.4, y: 0.4, w: 0.2, h: 0.2, rotation: 45, flipped: false })
+    expect((b.x0 + b.x1) / 2).toBeCloseTo(0.5)
+    expect(b.x1 - b.x0).toBeCloseTo(0.2 * Math.SQRT2)
   })
 })
