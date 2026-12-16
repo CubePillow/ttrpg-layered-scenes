@@ -11,7 +11,7 @@ export const DEFAULT_VARIANTS = 3
 
 export type Settings = {
   flags: Record<FeatureKey, boolean>
-  /** How many variants a draw makes; only used while the "Specify # variants" feature is on */
+  /** How many variants a draw makes; only used while the "Choose how many pictures to draw" feature is on */
   variants: number
 }
 

@@ -8,7 +8,7 @@ type Props = {
   onClick: () => void
   disabled: boolean
   title?: string
-  /** With the "Specify # variants" feature on: how many variants a draw makes, and `−` / `+` to change it */
+  /** With the "Choose how many pictures to draw" feature on: how many variants a draw makes, and `−` / `+` to change it */
   variants?: { value: number; onChange: (value: number) => void; locked: boolean }
 }
 

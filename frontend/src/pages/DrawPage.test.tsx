@@ -253,7 +253,7 @@ describe('choosing what the painter reads', () => {
 describe('specifying the number of variants', () => {
   const switchOn = async () => {
     fireEvent.click(await screen.findByRole('button', { name: /Table settings/ }))
-    fireEvent.click(screen.getByRole('switch', { name: /Specify # variants/ }))
+    fireEvent.click(screen.getByRole('switch', { name: /Choose how many pictures to draw/ }))
   }
   const draw = (name: RegExp) => fireEvent.click(button(name))
 
@@ -323,7 +323,7 @@ describe('specifying the number of variants', () => {
   it('closes the settings menu with Escape', async () => {
     render(<DrawPage />)
     fireEvent.click(await screen.findByRole('button', { name: /Table settings/ }))
-    expect(screen.getByRole('switch', { name: /Specify # variants/ })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: /Choose how many pictures to draw/ })).toBeTruthy()
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('switch')).toBeNull()
   })

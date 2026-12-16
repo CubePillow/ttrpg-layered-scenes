@@ -5,7 +5,7 @@
 export const FEATURES = [
   {
     key: 'variantCount',
-    label: 'Specify # variants',
+    label: 'Choose how many pictures to draw',
     tip: 'Lets the table choose how many variants each draw makes',
   },
 ] as const
