@@ -215,6 +215,18 @@ describe('selecting', () => {
     expectBox([0.1, 0.1, 0.4, 0.4])
   })
 
+  it('shows Cut to new layer and Delete only while something is selected', async () => {
+    render(<LayersPage />)
+    await screen.findByRole('button', { name: 'cottage' })
+    expect(screen.queryByRole('button', { name: 'Cut to new layer' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+    await selectOnCottage()
+    expect(button('Cut to new layer')).toBeTruthy()
+    expect(button('Delete')).toBeTruthy()
+    drag(outline(), [90, 90], [90, 90]) // A click on the picture clears the selection
+    expect(screen.queryByRole('button', { name: 'Cut to new layer' })).toBeNull()
+  })
+
   it('selects nothing when no layer is picked', async () => {
     render(<LayersPage />)
     await screen.findByRole('button', { name: 'cottage' })

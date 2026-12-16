@@ -1042,20 +1042,24 @@ export default function LayersPage() {
                   >
                     Lasso
                   </Chip>
-                  <Button
-                    onClick={() => void cutSelection('split')}
-                    disabled={shapes.length === 0 || working || editing}
-                    title="Make the selected part a layer of its own, above this one"
-                  >
-                    Cut to new layer
-                  </Button>
-                  <Button
-                    onClick={() => void cutSelection('delete')}
-                    disabled={shapes.length === 0 || working || editing}
-                    title="Delete the selected part from this layer"
-                  >
-                    Delete
-                  </Button>
+                  {shapes.length > 0 && (
+                    <>
+                      <Button
+                        onClick={() => void cutSelection('split')}
+                        disabled={working || editing}
+                        title="Make the selected part a layer of its own, above this one"
+                      >
+                        Cut to new layer
+                      </Button>
+                      <Button
+                        onClick={() => void cutSelection('delete')}
+                        disabled={working || editing}
+                        title="Delete the selected part from this layer"
+                      >
+                        Delete
+                      </Button>
+                    </>
+                  )}
                   {working && <span className={styles.hint}>Working…</span>}
                 </div>
               )}
