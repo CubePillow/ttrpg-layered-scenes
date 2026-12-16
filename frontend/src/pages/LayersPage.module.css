@@ -460,6 +460,7 @@
 .cutButton {
   display: inline-flex;
   align-items: center;
+  align-self: stretch; /* As tall as the tool buttons beside it */
   gap: 8px;
 }
 
@@ -469,7 +470,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-  min-height: 56px; /* As tall as the cut and delete buttons, so the picture stays put when a selection is made */
 }
 
 /* Over the stage: the outline of the selection, and where the rectangle or lasso is drawn */

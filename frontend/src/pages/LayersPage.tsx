@@ -1056,24 +1056,26 @@ export default function LayersPage() {
                   </Chip>
                   {shapes.length > 0 && (
                     <>
-                      <Button
+                      <Chip
                         onClick={() => void cutSelection('split')}
                         disabled={working || editing}
                         title="Make the selected part a layer of its own, above this one"
                         aria-label="Cut to new layer"
+                        aria-pressed={undefined} // An action, not a switch
                         className={styles.cutButton}
                       >
                         <ScissorsIcon />
                         New layer
-                      </Button>
-                      <Button
+                      </Chip>
+                      <Chip
                         onClick={() => void cutSelection('delete')}
                         disabled={working || editing}
                         title="Delete the selected part from this layer"
                         aria-label="Delete"
+                        aria-pressed={undefined}
                       >
                         <CloseIcon />
-                      </Button>
+                      </Chip>
                     </>
                   )}
                   {working && <span className={styles.hint}>Working…</span>}
