@@ -646,7 +646,11 @@ export default function LayersPage() {
       void keepAct(next)
       if (wanted === 'merge' && change) {
         // The outline goes with the part, and the box round it stays turned with it (a flip mirrors the part, not the box)
-        setSelection({ layer: index, shapes: shapes.map((s) => followShape(s, change)), frame: after && { ...after, flipped: false } })
+        setSelection({
+          layer: index,
+          shapes: shapes.map((s) => followShape(s, change)),
+          frame: after && { ...after, flipped: false },
+        })
       } else if (wanted === 'split') {
         setSelected(index + 1)
         setEditText('')
@@ -953,7 +957,11 @@ export default function LayersPage() {
           </header>
           {picked && !arrangeOnly && (
             <GuideHint>
-              {splitting ? GUIDANCE.layers.splitting : layers.length === 0 ? GUIDANCE.layers.name : GUIDANCE.layers.arrange}
+              {splitting
+                ? GUIDANCE.layers.splitting
+                : layers.length === 0
+                  ? GUIDANCE.layers.name
+                  : GUIDANCE.layers.arrange}
             </GuideHint>
           )}
 
@@ -1010,10 +1018,10 @@ export default function LayersPage() {
                 <span className={notice ? styles.notice : styles.hint} role="status">
                   {notice ??
                     (arrangeOnly
-                      ? 'This act is drawn: its layers can be moved, resized, rotated, flipped, reordered and hidden'
+                      ? 'Drawn act: move, resize, rotate, flip, reorder or hide layers'
                       : tool === 'move'
-                        ? 'Drag to move · drag the corner to resize · drag the round handle to rotate · click the flip button beside it to flip · arrow keys nudge'
-                        : 'Drag to select · Shift adds to the selection · Ctrl takes away from it · click to deselect')}
+                        ? 'Drag to move · corner resizes · round handle rotates · arrow keys nudge'
+                        : 'Drag to select · Shift adds · Ctrl subtracts · click to deselect')}
                 </span>
                 <div className={styles.tools}>
                   <Button onClick={undo} disabled={undoCount === 0} title="Undo (Ctrl+Z)">
@@ -1023,7 +1031,9 @@ export default function LayersPage() {
                     ↷ Redo
                   </Button>
                   <Button
-                    onClick={() => commit(layers.map((l) => ({ ...l, ...l.start, rotation: 0, flipped: false, hidden: false })))}
+                    onClick={() =>
+                      commit(layers.map((l) => ({ ...l, ...l.start, rotation: 0, flipped: false, hidden: false })))
+                    }
                   >
                     Reset
                   </Button>
@@ -1079,10 +1089,7 @@ export default function LayersPage() {
                     disabled={shapes.length === 0 || working || editing}
                     title="Delete the selected part from this layer"
                   >
-                    Delete selected part
-                  </Button>
-                  <Button onClick={() => setSelection(NO_SELECTION)} disabled={shapes.length === 0}>
-                    Deselect
+                    Delete
                   </Button>
                   {working && <span className={styles.hint}>Working…</span>}
                 </div>
@@ -1092,7 +1099,7 @@ export default function LayersPage() {
                   ref={stage}
                   className={styles.stage}
                   tabIndex={0}
-                  aria-label="The scene: drag a layer to move it, drag its corner to resize it, drag the round handle above it to rotate it, click the flip button beside it to flip it, arrow keys nudge it"
+                  aria-label="The scene"
                   onPointerDown={() => setSelection(NO_SELECTION)} // Clicking the picture never picks or drops a layer
                   onKeyDown={nudge}
                 >
@@ -1156,7 +1163,11 @@ export default function LayersPage() {
                         </div>
                         {selected === i && lifted && part && (
                           // The selected part while it is dragged, drawn as a layer is, in front of the layer it comes from
-                          <div className={`${styles.layer} ${styles.lifted}`} style={frameStyle(lifted)} aria-hidden="true">
+                          <div
+                            className={`${styles.layer} ${styles.lifted}`}
+                            style={frameStyle(lifted)}
+                            aria-hidden="true"
+                          >
                             <img
                               src={part.part}
                               alt=""
@@ -1239,8 +1250,18 @@ export default function LayersPage() {
                           .join('')
                         return (
                           <>
-                            <path d={d} fillRule="evenodd" className={styles.outlineLight} vectorEffect="non-scaling-stroke" />
-                            <path d={d} fillRule="evenodd" className={styles.outlineDark} vectorEffect="non-scaling-stroke" />
+                            <path
+                              d={d}
+                              fillRule="evenodd"
+                              className={styles.outlineLight}
+                              vectorEffect="non-scaling-stroke"
+                            />
+                            <path
+                              d={d}
+                              fillRule="evenodd"
+                              className={styles.outlineDark}
+                              vectorEffect="non-scaling-stroke"
+                            />
                           </>
                         )
                       })()}

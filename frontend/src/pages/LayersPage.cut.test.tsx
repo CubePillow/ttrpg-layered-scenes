@@ -323,7 +323,7 @@ describe('cutting', () => {
 
   it('deletes the selected part and keeps the layer, with a note', async () => {
     await selectOnCottage()
-    fireEvent.click(button('Delete selected part'))
+    fireEvent.click(button('Delete'))
 
     await waitFor(() => expect(savedLayers()[1].cuts).toEqual(['part removed']))
     expect(names()).toEqual(['Background', 'cottage', 'fox'])
@@ -340,7 +340,7 @@ describe('cutting', () => {
     fireEvent.click(button('Cut to new layer'))
     await waitFor(() => expect(said()).toMatch(/holds nothing/))
     vi.mocked(bakeSelection).mockResolvedValueOnce('all')
-    fireEvent.click(button('Delete selected part'))
+    fireEvent.click(button('Delete'))
     await waitFor(() => expect(said()).toMatch(/whole layer/))
     expect(names()).toEqual(['Background', 'cottage', 'fox'])
     expect(pixelized).toHaveLength(1) // Only the one when the act was opened
