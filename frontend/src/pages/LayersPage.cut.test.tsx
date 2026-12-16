@@ -25,6 +25,7 @@ const layer = { dx: 0, dy: 0, scale: 1, hidden: false }
 let saves: Record<string, Save>
 let pixelized: string[][]
 let stored: number
+let edited: { image: string; prompt: string }[]
 
 const savedLayers = () => saves.s1.play!.acts![0].layers
 /** The layers in the list at the side, back to front */
@@ -68,6 +69,7 @@ function setup(act = 1) {
 beforeEach(() => {
   pixelized = []
   stored = 0
+  edited = []
   setup()
   // A stage 100 pixels wide, so a pointer position is a percentage of the picture
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
@@ -104,6 +106,10 @@ beforeEach(() => {
       // A plain object: jsdom's Blob does not go into Node's Response
       if (url.startsWith('/api/pictures/'))
         return { ok: true, blob: async () => new Blob(['png'], { type: 'image/png' }) }
+      if (url === '/api/layers/edit') {
+        edited.push(JSON.parse(String(init?.body)))
+        return json({ image: 'data:image/png;base64,EDITED', report: { accepted: true } })
+      }
       if (url === '/api/pixelize') {
         const { layers } = JSON.parse(String(init?.body))
         pixelized.push(layers.map(({ name }: { name: string }) => name))
@@ -352,5 +358,49 @@ describe('renaming', () => {
       expect(names()).toEqual(['Background', 'cottage', 'fox'])
     }
     expect(screen.getByRole('button', { name: /Undo/ })).toHaveProperty('disabled', true) // Nothing was changed
+  })
+})
+
+describe('repainting after a cut', () => {
+  const repaintWith = async (text: string) => {
+    fireEvent.change(screen.getByPlaceholderText(/autumn leaves/), { target: { value: text } })
+    fireEvent.click(button('Repaint'))
+    await waitFor(() => expect(edited).toHaveLength(1), { timeout: 3000 })
+  }
+
+  it('repaints a cut-out layer from its own picture, as its own layer', async () => {
+    await selectOnCottage()
+    fireEvent.click(button('Cut to new layer'))
+    await screen.findByText('Selection 1')
+    await repaintWith('autumn red')
+    // The model gets the picture of the part alone, and is asked about the layer by its name
+    expect(edited[0].image).toBe('data:image/png;base64,PART1')
+    expect(edited[0].prompt).toContain('Change the Selection 1 so that it becomes: autumn red')
+    await waitFor(() => expect(savedLayers()[2].edits).toEqual(['autumn red']), { timeout: 3000 })
+    expect(savedLayers()[1].edits).toEqual([]) // The layer it was cut from is not repainted
+    expect(savedLayers()[2].cuts).toEqual(['cut out of cottage'])
+    expect(pixelized.at(-1)).toEqual(['Background', 'cottage', 'Selection 1', 'fox'])
+  })
+
+  it('repaints the layer a part was cut from, without the part', async () => {
+    await selectOnCottage()
+    fireEvent.click(button('Cut to new layer'))
+    await screen.findByText('Selection 1')
+    fireEvent.click(button('cottage'))
+    await repaintWith('weathered stone')
+    expect(edited[0].image).toBe('data:image/png;base64,REST1')
+    await waitFor(() => expect(savedLayers()[1].edits).toEqual(['weathered stone']), { timeout: 3000 })
+    expect(savedLayers()[2].edits).toEqual([]) // The cut-out layer keeps its own picture
+  })
+
+  it('repaints a layer whose part was moved, from the picture with the part in its new place', async () => {
+    await selectOnCottage()
+    fireEvent.click(button('Move'))
+    const frame = await screen.findByRole('group', { name: /The selected part/ })
+    drag(frame, [30, 30], [40, 30])
+    await waitFor(() => expect(vi.mocked(bakeSelection)).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(savedLayers()[1].pictureId).toBe('new-1'))
+    await repaintWith('weathered stone')
+    expect(edited[0].image).toBe('data:image/png;base64,REST1')
   })
 })
