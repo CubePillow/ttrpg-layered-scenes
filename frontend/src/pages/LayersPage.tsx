@@ -1015,14 +1015,11 @@ export default function LayersPage() {
           ) : (
             <>
               <div className={styles.toolbar}>
-                <span className={notice ? styles.notice : styles.hint} role="status">
-                  {notice ??
-                    (arrangeOnly
-                      ? 'Drawn act: move, resize, rotate, flip, reorder or hide layers'
-                      : tool === 'move'
-                        ? 'Drag to move · corner resizes · round handle rotates · arrow keys nudge'
-                        : 'Drag to select · Shift adds · Ctrl subtracts · click to deselect')}
-                </span>
+                {notice && (
+                  <span className={styles.notice} role="status">
+                    {notice}
+                  </span>
+                )}
                 <div className={styles.tools}>
                   <Button onClick={undo} disabled={undoCount === 0} title="Undo (Ctrl+Z)">
                     ↶ Undo
