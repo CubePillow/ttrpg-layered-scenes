@@ -72,7 +72,7 @@ type StageLayer = {
   removed?: string[]
   /** What was cut from this layer or out of another to make it, which the act's text and prompt mention: "part removed" */
   cuts?: string[]
-  /** Where the split put it, for Reset */
+  /** Where the split put it: the saved move and resize are kept relative to this */
   start: { x: number; y: number; w: number; h: number }
 }
 
@@ -994,13 +994,6 @@ export default function LayersPage() {
                   </Button>
                   <Button onClick={redo} disabled={redoCount === 0} title="Redo (Ctrl+Y)">
                     ↷ Redo
-                  </Button>
-                  <Button
-                    onClick={() =>
-                      commit(layers.map((l) => ({ ...l, ...l.start, rotation: 0, flipped: false, hidden: false })))
-                    }
-                  >
-                    Reset
                   </Button>
                   {!arrangeOnly && <Button onClick={splitAgain}>Split again</Button>}
                   <Button
