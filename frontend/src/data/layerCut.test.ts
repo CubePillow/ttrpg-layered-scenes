@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { contentBox, hasContent, polygonMask, selectionMask, shapesInPixels, splitByMask, type Shape } from './layerCut'
+import {
+  contentBox,
+  hasContent,
+  polygonMask,
+  selectionFrame,
+  selectionMask,
+  shapesInPixels,
+  splitByMask,
+  type Shape,
+} from './layerCut'
 
 const rect = (x0: number, y0: number, x1: number, y1: number) => [
   { x: x0, y: y0 },
@@ -169,5 +178,25 @@ describe('hasContent for pixel art', () => {
     const more = picture(8, (x, y) => x < 3 && y < 4)
     expect(hasContent(more, 8, 8, 4)).toBe(true)
     expect(hasContent(half, 8, 8)).toBe(true) // Without blocks any solid pixel counts
+  })
+})
+
+describe('selectionFrame', () => {
+  it('is the bounds of the added shapes, upright, and ignores what was taken away', () => {
+    const shapes: Shape[] = [
+      { op: 'add', polygon: rect(0.1, 0.2, 0.3, 0.4) },
+      { op: 'add', polygon: rect(0.5, 0.5, 0.6, 0.9) },
+      { op: 'subtract', polygon: rect(0, 0, 1, 1) },
+    ]
+    const frame = selectionFrame(shapes)!
+    expect([frame.x, frame.y, frame.rotation, frame.flipped]).toEqual([0.1, 0.2, 0, false])
+    expect(frame.w).toBeCloseTo(0.5)
+    expect(frame.h).toBeCloseTo(0.7)
+  })
+
+  it('is cut to the picture, and is null without a selection', () => {
+    const frame = selectionFrame([{ op: 'add', polygon: rect(-0.2, 0.5, 0.4, 1.3) }])!
+    expect([frame.x, frame.y, frame.w, frame.h]).toEqual([0, 0.5, 0.4, 0.5])
+    expect(selectionFrame([])).toBeNull()
   })
 })

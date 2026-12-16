@@ -85,16 +85,3 @@ export function placeLike(layer: Frame & { start: Cut }, cut: Cut): Frame {
   const h = (cut.h * layer.h) / layer.start.h
   return { x: centre.x - w / 2, y: centre.y - h / 2, w, h, rotation: layer.rotation, flipped: layer.flipped }
 }
-
-/** The frame around a box of pixels (`box`) of a layer's shown image (`width` x `height` pixels), turned and flipped like the layer */
-export function partFrame(
-  layer: Frame,
-  box: { x0: number; y0: number; x1: number; y1: number },
-  width: number,
-  height: number,
-): Frame {
-  const w = ((box.x1 - box.x0) * layer.w) / width
-  const h = ((box.y1 - box.y0) * layer.h) / height
-  const centre = apply(imageAffine(layer, width, height), { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 })
-  return { x: centre.x - w / 2, y: centre.y - h / 2, w, h, rotation: layer.rotation, flipped: layer.flipped }
-}

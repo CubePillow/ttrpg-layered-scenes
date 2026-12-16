@@ -7,7 +7,6 @@ import {
   IDENTITY,
   imageAffine,
   invert,
-  partFrame,
   placeLike,
   sourceAffine,
   type Frame,
@@ -122,32 +121,5 @@ describe('placeLike', () => {
     const centre = apply(frameAffine(piece), { x: 0.5, y: 0.5 })
     expect(centre.x).toBeCloseTo(where.x)
     expect(centre.y).toBeCloseTo(where.y)
-  })
-})
-
-describe('partFrame', () => {
-  it('is the box of the pixels on the stage for a plain layer', () => {
-    const layer: Frame = { x: 0.1, y: 0.2, w: 0.4, h: 0.4, rotation: 0, flipped: false }
-    const frame = partFrame(layer, { x0: 2, y0: 4, x1: 6, y1: 8 }, 10, 10)
-    expect(frame.x).toBeCloseTo(0.1 + 0.4 * 0.2)
-    expect(frame.y).toBeCloseTo(0.2 + 0.4 * 0.4)
-    expect(frame.w).toBeCloseTo(0.16)
-    expect(frame.h).toBeCloseTo(0.16)
-  })
-
-  it('has its pixels where the layer shows them, also when turned and flipped', () => {
-    const layer: Frame = { x: 0.3, y: 0.2, w: 0.4, h: 0.3, rotation: 25, flipped: true }
-    const box = { x0: 1, y0: 2, x1: 4, y1: 6 }
-    const frame = partFrame(layer, box, 10, 10)
-    // The centre of the pixel box, shown by the layer, is the centre of the frame
-    const shown = apply(imageAffine(layer, 10, 10), { x: 2.5, y: 4 })
-    const centre = apply(frameAffine(frame), { x: 0.5, y: 0.5 })
-    expect(centre.x).toBeCloseTo(shown.x)
-    expect(centre.y).toBeCloseTo(shown.y)
-    // The image's own top left pixel corner is the frame's unit corner (0, 0), mirrored and turned with the layer
-    const corner = apply(frameAffine(frame), { x: 0, y: 0 })
-    const expected = apply(imageAffine(layer, 10, 10), { x: box.x0, y: box.y0 })
-    expect(corner.x).toBeCloseTo(expected.x)
-    expect(corner.y).toBeCloseTo(expected.y)
   })
 })

@@ -8,7 +8,6 @@ import {
   compose,
   imageAffine,
   invert,
-  partFrame,
   sourceAffine,
   type Affine,
   type Cut,
@@ -195,22 +194,40 @@ export async function bakeSelection(
 }
 
 /**
+ * The box round a selection, as editors show it: the bounds of what was selected (the added shapes, cut to the
+ * picture), upright and not mirrored. Null when nothing is selected.
+ */
+export function selectionFrame(shapes: Shape[]): Frame | null {
+  const points = shapes.filter((s) => s.op === 'add').flatMap((s) => s.polygon)
+  if (points.length === 0) return null
+  const clip = (n: number) => Math.min(1, Math.max(0, n))
+  const x0 = clip(Math.min(...points.map((p) => p.x)))
+  const x1 = clip(Math.max(...points.map((p) => p.x)))
+  const y0 = clip(Math.min(...points.map((p) => p.y)))
+  const y1 = clip(Math.max(...points.map((p) => p.y)))
+  if (x1 - x0 <= 0 || y1 - y0 <= 0) return null
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, rotation: 0, flipped: false }
+}
+
+/**
  * The selected part of a layer's shown picture, for showing it move before anything is cut for real: the layer
- * without it (`rest`), the part cut to its own box (`part`), and the frame of that part on the stage.
+ * without it (`rest`), the part as a picture of the selection's box (`part`), and that box, the `frame`, on the stage.
  */
 export async function previewSelection(image: string, layer: Layer, shapes: Shape[]) {
+  const frame = selectionFrame(shapes)
+  if (!frame) return null
   const { data, width, height } = await read(image)
   const inImage = shapesInPixels(shapes, imageAffine(layer, width, height))
   const { part, rest } = splitByMask(data, selectionMask(inImage, width, height))
-  const box = contentBox(part, width, height)
-  if (!box) return null
+  if (!hasContent(part, width, height)) return null
+  // The part drawn upright into the frame's box, at about the layer's own sharpness
+  const k = width / layer.w
   const cutOut = document.createElement('canvas')
-  cutOut.width = box.x1 - box.x0
-  cutOut.height = box.y1 - box.y0
-  cutOut.getContext('2d')!.drawImage(canvasOf(part, width, height), -box.x0, -box.y0)
-  return {
-    frame: partFrame(layer, box, width, height),
-    rest: canvasOf(rest, width, height).toDataURL(),
-    part: cutOut.toDataURL(),
-  }
+  cutOut.width = Math.max(1, Math.ceil(frame.w * k))
+  cutOut.height = Math.max(1, Math.ceil(frame.h * k))
+  const context = cutOut.getContext('2d')!
+  context.imageSmoothingEnabled = false
+  context.setTransform(...compose([k, 0, 0, k, -frame.x * k, -frame.y * k], imageAffine(layer, width, height)))
+  context.drawImage(canvasOf(part, width, height), 0, 0)
+  return { frame, rest: canvasOf(rest, width, height).toDataURL(), part: cutOut.toDataURL() }
 }
