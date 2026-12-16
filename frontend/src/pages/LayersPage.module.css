@@ -456,13 +456,11 @@
   border-top: 2px solid rgba(255, 255, 255, 0.1);
 }
 
-/* The scissors above the words "New layer" */
+/* The scissors beside the words "New layer" */
 .cutButton {
   display: inline-flex;
-  flex-direction: column;
   align-items: center;
-  gap: 2px;
-  line-height: 1.2;
+  gap: 8px;
 }
 
 /* The selection tools: the tool buttons, then what can be done with the selected part */
@@ -471,7 +469,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-  min-height: 71px; /* As tall as the scissors button, so the picture stays put when a selection is made */
+  min-height: 56px; /* As tall as the cut and delete buttons, so the picture stays put when a selection is made */
 }
 
 /* Over the stage: the outline of the selection, and where the rectangle or lasso is drawn */
