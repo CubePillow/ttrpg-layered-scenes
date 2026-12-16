@@ -72,8 +72,37 @@ export const shapesInPixels = (shapes: Shape[], pixelsToStage: Affine): Shape[] 
   return shapes.map((s) => ({ op: s.op, polygon: s.polygon.map((p) => apply(toPixels, p)) }))
 }
 
+/**
+ * The masked pixels, plus the see-through-ish pixels (soft edges, left by an earlier turn or resize of the part) that
+ * touch them. Taking only pixels whose centre is inside would leave that faint rim behind as a trace line when a part
+ * that was turned is moved again. Solid pixels are never taken: they belong to what is next to the selection.
+ */
+function withSoftEdge(rgba: Uint8ClampedArray, mask: Uint8Array, width: number) {
+  const height = mask.length / width
+  const grown = new Uint8Array(mask)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x
+      const alpha = rgba[i * 4 + 3]
+      if (mask[i] || alpha === 0 || alpha === 255) continue
+      for (let dy = -1; dy <= 1 && !grown[i]; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx
+          const ny = y + dy
+          if (nx >= 0 && ny >= 0 && nx < width && ny < height && mask[ny * width + nx]) {
+            grown[i] = 1
+            break
+          }
+        }
+      }
+    }
+  }
+  return grown
+}
+
 /** The picture twice: only the masked pixels (`part`), and everything but them (`rest`). Both keep the full size. */
-export function splitByMask(rgba: Uint8ClampedArray, mask: Uint8Array) {
+export function splitByMask(rgba: Uint8ClampedArray, selected: Uint8Array, width: number) {
+  const mask = withSoftEdge(rgba, selected, width)
   const part = new Uint8ClampedArray(rgba)
   const rest = new Uint8ClampedArray(rgba)
   for (let i = 0; i < mask.length; i++) {
@@ -177,7 +206,7 @@ export async function bakeSelection(
 ): Promise<{ rest: string; part?: string } | 'nothing' | 'all'> {
   const { data, width, height } = await read(source)
   const toStage = sourceAffine(layer, layer.start, width, height)
-  const { part, rest } = splitByMask(data, selectionMask(shapesInPixels(shapes, toStage), width, height, block))
+  const { part, rest } = splitByMask(data, selectionMask(shapesInPixels(shapes, toStage), width, height, block), width)
   if (!hasContent(part, width, height, block)) return 'nothing'
   if (wanted !== 'merge' && !hasContent(rest, width, height, block)) return 'all'
   const partCanvas = canvasOf(part, width, height)
@@ -281,7 +310,7 @@ export async function previewSelection(image: string, layer: Layer, shapes: Shap
   if (!frame) return null
   const { data, width, height } = await read(image)
   const inImage = shapesInPixels(shapes, imageAffine(layer, width, height))
-  const { part, rest } = splitByMask(data, selectionMask(inImage, width, height))
+  const { part, rest } = splitByMask(data, selectionMask(inImage, width, height), width)
   if (!hasContent(part, width, height)) return null
   // The part drawn into the frame's own box (upright in the box, whatever the box's turn), at about the layer's own sharpness
   const k = width / layer.w

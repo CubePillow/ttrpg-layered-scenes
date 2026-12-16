@@ -144,7 +144,7 @@ describe('splitByMask', () => {
 
   it('gives a part and a rest that add up to the picture', () => {
     const mask = polygonMask(rect(4, 0, 8, 8), size, size)
-    const { part, rest } = splitByMask(rgba, mask)
+    const { part, rest } = splitByMask(rgba, mask, size)
     for (let i = 0; i < rgba.length; i += 4) {
       const was = rgba[i + 3]
       expect(part[i + 3] + rest[i + 3]).toBe(was)
@@ -156,20 +156,40 @@ describe('splitByMask', () => {
 
   it('leaves the picture alone', () => {
     const copy = new Uint8ClampedArray(rgba)
-    splitByMask(rgba, polygonMask(rect(0, 0, 4, 4), size, size))
+    splitByMask(rgba, polygonMask(rect(0, 0, 4, 4), size, size), size)
     expect(rgba).toEqual(copy)
   })
 
   it('has no content in a part that selects only see-through pixels', () => {
-    const { part, rest } = splitByMask(rgba, polygonMask(rect(0, 0, 2, 8), size, size))
+    const { part, rest } = splitByMask(rgba, polygonMask(rect(0, 0, 2, 8), size, size), size)
     expect(hasContent(part, size, size)).toBe(false)
     expect(hasContent(rest, size, size)).toBe(true)
     expect(contentBox(part, size, size)).toBeNull()
   })
 
   it('has no content in the rest when everything is selected', () => {
-    const { rest } = splitByMask(rgba, polygonMask(rect(0, 0, 8, 8), size, size))
+    const { rest } = splitByMask(rgba, polygonMask(rect(0, 0, 8, 8), size, size), size)
     expect(hasContent(rest, size, size)).toBe(false)
+  })
+
+  it('takes the soft rim of a turned part along, so no faint trace line is left behind', () => {
+    const alphaAt = (x: number, y: number) => (x === 3 ? 90 : x >= 4 && x < 7 && y >= 1 && y < 6 ? 255 : 0)
+    const soft = new Uint8ClampedArray(size * size * 4)
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) soft[(y * size + x) * 4 + 3] = alphaAt(x, y)
+    const { part, rest } = splitByMask(soft, polygonMask(rect(4, 0, 8, 8), size, size), size)
+    expect(part[(2 * size + 3) * 4 + 3]).toBe(90) // The rim pixel just outside the selection goes with the part
+    expect(rest[(2 * size + 3) * 4 + 3]).toBe(0)
+    expect(hasContent(rest, size, size)).toBe(false) // Nothing is left behind
+  })
+
+  it('leaves solid pixels, and soft ones that do not touch the selection, where they are', () => {
+    const alphaAt = (x: number, y: number) =>
+      x === 3 ? 255 : x === 1 ? 90 : x >= 4 && x < 7 && y >= 1 && y < 6 ? 255 : 0
+    const soft = new Uint8ClampedArray(size * size * 4)
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) soft[(y * size + x) * 4 + 3] = alphaAt(x, y)
+    const { rest } = splitByMask(soft, polygonMask(rect(4, 0, 8, 8), size, size), size)
+    expect(rest[(2 * size + 3) * 4 + 3]).toBe(255) // A solid neighbour stays
+    expect(rest[(2 * size + 1) * 4 + 3]).toBe(90) // A soft pixel two away stays
   })
 })
 
