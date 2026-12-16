@@ -2,6 +2,9 @@
 
     POST /api/prompts/summarize   the players' contributions -> one prompt for the picture model, and any disagreements
 
+With mode "group" the text is a transcript of the whole table talking the scene through at one device: the model keeps
+what the group agreed on and gives no disagreements.
+
 The players' text goes to Google's Gemini API from the backend only; the key never reaches the browser.
 
 Settings (backend/.env or the environment):
@@ -35,6 +38,7 @@ ROUNDS = 4  # Times through the list of models; overloads usually pass within se
 PAUSES = (1.0, 2.0, 2.0)  # Between rounds
 MIN_TRY = TRY_TIMEOUT  # A try with less time left is not started, since Gemini would refuse its shorter deadline
 MAX_TOTAL_CHARS = 6000  # Everything the players wrote together; a scene description is far shorter
+MAX_GROUP_CHARS = 12000  # A spoken discussion is longer: about 15 minutes of talk
 MAX_PROMPT_CHARS = 1500
 
 NO_KEY = "AI summaries are not set up: add GEMINI_API_KEY to backend/.env and restart the backend."
@@ -69,11 +73,15 @@ class SummarizeRequest(BaseModel):
     contributions: list[Contribution] = Field(min_length=1, max_length=60, description="In story order; a player may appear more than once")
     style: Literal["pixel", "cartoon", "paper_cutout", "comic"] | None = None
     story_context: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
+    mode: Literal["players", "group"] = Field(
+        "players", description="players: separate descriptions; group: a transcript of the whole table talking"
+    )
 
     @model_validator(mode="after")
     def check_size(self):
-        if sum(len(c.text) for c in self.contributions) > MAX_TOTAL_CHARS:
-            raise ValueError(f"the contributions may hold at most {MAX_TOTAL_CHARS} characters together")
+        limit = MAX_GROUP_CHARS if self.mode == "group" else MAX_TOTAL_CHARS
+        if sum(len(c.text) for c in self.contributions) > limit:
+            raise ValueError(f"the contributions may hold at most {limit} characters together")
         if len({c.player_id for c in self.contributions}) > 6:
             raise ValueError("at most 6 players")
         return self
@@ -113,14 +121,8 @@ class _LlmAnswer(BaseModel):
     conflicts: list[_LlmConflict]
 
 
-INSTRUCTIONS = """You turn what the players of a tabletop role-playing game wrote into ONE prompt for a text-to-image model.
-
-Rules:
-- Write a single scene description in natural, descriptive English, as one short paragraph.
-- Combine every player's contribution. Keep every character, creature, object, action, position, colour, light,
-  weather and setting detail that any player gave. Merge details that repeat; do not just join the texts together.
-- Do not invent characters, objects or events. You may add only plain wording that ties the details together.
-- Translate contributions that are not in English.
+# Rules for both modes: the look of the prompt and what the image model can read
+_FORMAT_RULES = """- Translate contributions that are not in English.
 - Start with the art style words given, if any, followed by a period. If none are given, name no art style,
   medium or rendering look at all (no "oil painting", "photo", "pixel art"): the game adds its own look.
 - Name only the characters the players wrote about, in the players' own words. Do not add the players' names,
@@ -128,7 +130,19 @@ Rules:
 - Put the most important things first and keep it under 40 words: the image model reads only about 55 words,
   and a fixed look of about 10 words is put in front of the prompt.
 - No introduction, explanation, quotes or lists: only the prompt itself.
-- Avoid the words "no", "not" and "without": the image model ignores negation.
+- Avoid the words "no", "not" and "without": the image model ignores negation."""
+
+INSTRUCTIONS = (
+    """You turn what the players of a tabletop role-playing game wrote into ONE prompt for a text-to-image model.
+
+Rules:
+- Write a single scene description in natural, descriptive English, as one short paragraph.
+- Combine every player's contribution. Keep every character, creature, object, action, position, colour, light,
+  weather and setting detail that any player gave. Merge details that repeat; do not just join the texts together.
+- Do not invent characters, objects or events. You may add only plain wording that ties the details together.
+"""
+    + _FORMAT_RULES
+    + """
 
 Disagreements: if players describe the same thing in ways that cannot both be true (a red dragon and a blue dragon,
 day and night), do not choose. Write the alternatives into the prompt in square brackets separated by " / ", for
@@ -136,23 +150,53 @@ example "a [red / blue] dragon", and list the disagreement in "conflicts": the t
 exactly as "placeholder", and one alternative per version with the numbers of the players who wrote it and the
 words that would replace the brackets. Different things that can exist together are not a disagreement.
 If there are no disagreements, "conflicts" is an empty list."""
+)
+
+GROUP_INSTRUCTIONS = (
+    """You turn a transcript of the players of a tabletop role-playing game talking about a scene into ONE prompt for a
+text-to-image model.
+
+The transcript comes from speech recognition at one device the whole group sits around: several voices are mixed,
+nobody is named, words may be misheard, and people interrupt, disagree and change their minds.
+
+Rules:
+- Write a single scene description in natural, descriptive English, as one short paragraph.
+- Keep only what the group settled on for the scene. When an idea is changed or rejected, keep the latest version
+  the group agreed on and drop the earlier ones. Leave out off-topic talk, jokes, rules questions and table talk.
+- Do not invent characters, objects or events. You may add only plain wording that ties the details together.
+- Read misheard words as what was most likely meant, but add nothing that was not said.
+"""
+    + _FORMAT_RULES
+    + """
+
+There are no player numbers in a group discussion: "conflicts" is always an empty list."""
+)
 
 
 def build_request(request: SummarizeRequest) -> tuple[str, dict[str, int]]:
     """The text sent to the model, and the number given to each player."""
     numbers: dict[str, int] = {}
+    if request.mode == "group":
+        # One transcript in the order it was said; nobody is named, so no numbers are given
+        transcript = " ".join(contribution.text for contribution in request.contributions)
+        return _with_context(request, f"Transcript of the group's discussion:\n{transcript}"), numbers
     lines = []
     for contribution in request.contributions:
         # Only the number and the words: a player's or hero's name here ends up in the picture although nobody wrote it
         number = numbers.setdefault(contribution.player_id, len(numbers) + 1)
         lines.append(f"Player {number}: {contribution.text}")
+    return _with_context(request, "Contributions, in the order they were written:\n" + "\n".join(lines)), numbers
+
+
+def _with_context(request: SummarizeRequest, body: str) -> str:
+    """The art style and the story so far in front of what the players said."""
     parts = []
     if request.style:
         parts.append(f"Art style words: {STYLE_WORDS[request.style]}")
     if request.story_context:
         parts.append(f"Story so far (context only, draw just the new scene): {request.story_context}")
-    parts.append("Contributions, in the order they were written:\n" + "\n".join(lines))
-    return "\n\n".join(parts), numbers
+    parts.append(body)
+    return "\n\n".join(parts)
 
 
 def settings() -> tuple[str | None, list[str], float]:
@@ -180,14 +224,14 @@ def make_client(key: str, timeout: float):
     )
 
 
-def ask_model(client, model: str, text: str, think_less: bool = True) -> str:
+def ask_model(client, model: str, text: str, think_less: bool = True, instructions: str = INSTRUCTIONS) -> str:
     from google.genai import types
 
     response = client.models.generate_content(
         model=model,
         contents=text,
         config=types.GenerateContentConfig(
-            system_instruction=INSTRUCTIONS,
+            system_instruction=instructions,
             temperature=0.3,
             max_output_tokens=1024,
             response_mime_type="application/json",
@@ -259,6 +303,8 @@ def summarize(request: SummarizeRequest):
     from google.genai import errors
 
     text, numbers = build_request(request)
+    group = request.mode == "group"
+    instructions = GROUP_INSTRUCTIONS if group else INSTRUCTIONS
     started = time.monotonic()
     deadline = started + budget
     done: set[str] = set()  # Models not worth another try
@@ -274,13 +320,15 @@ def summarize(request: SummarizeRequest):
             try:
                 client = make_client(key, TRY_TIMEOUT)
                 try:
-                    raw = ask_model(client, model, text, think_less=model not in full_thinking)
+                    raw = ask_model(client, model, text, think_less=model not in full_thinking, instructions=instructions)
                 except errors.ClientError as error:
                     if not about_thinking(error):
                         raise
                     full_thinking.add(model)
-                    raw = ask_model(client, model, text, think_less=False)
+                    raw = ask_model(client, model, text, think_less=False, instructions=instructions)
                 result = read_answer(raw, numbers, model)
+                if group:  # The group's latest agreed version is in the prompt; there is no player to point to
+                    result.conflicts = []
             except errors.APIError as error:
                 logger.warning("[prompts] %s answered %s %s", model, error.code, error.status)
                 if is_key_problem(error):

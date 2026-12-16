@@ -6,7 +6,7 @@
 import { summarizeContributions, type Contribution, type PromptConflict } from '../api/prompts'
 import { heroClass, type Hero } from './heroes'
 import { actStart, type Save } from './saves'
-import { splitStory, storyText, type StoryPiece } from './story'
+import { GROUP_AUTHOR, splitStory, storyText, type StoryPiece } from './story'
 
 export type ScenePrompt = {
   /** The act it was made for */
@@ -26,6 +26,8 @@ export type ScenePrompt = {
 /** What the backend accepts (backend/prompt_summary.py) */
 export const MAX_PIECE_CHARS = 2000
 export const MAX_TOTAL_CHARS = 6000
+/** A spoken discussion of the whole table is longer */
+export const MAX_GROUP_CHARS = 12000
 const MAX_CONTRIBUTIONS = 60
 const MAX_CONTEXT_CHARS = 2000
 
@@ -74,6 +76,22 @@ export function contributionsFrom(pieces: StoryPiece[], party: Hero[]): Contribu
   if (inOrder.length <= MAX_CONTRIBUTIONS) return inOrder
   // Very many small edits: one contribution per player instead
   return byPlayer(pieces, party).flatMap(({ hero, text }) => one(hero.id, text))
+}
+
+/** True when the act holds the whole table's recorded discussion ("Whole table" mode on the story page). */
+export const isGroupAct = (pieces: StoryPiece[]) => pieces.some((p) => p.heroId === GROUP_AUTHOR && p.text.trim())
+
+/**
+ * A group discussion as the backend wants it: the act's whole text in the order it was said, cut into parts.
+ * Anything a single player typed into the act goes in at its place, without their name.
+ */
+export function groupContributions(pieces: StoryPiece[]): Contribution[] {
+  return chunks(storyText(pieces).replace(/\s+/g, ' ').trim(), MAX_PIECE_CHARS).map((text) => ({
+    player_id: GROUP_AUTHOR,
+    player_name: 'Group',
+    character: '',
+    text,
+  }))
 }
 
 /** Each player who wrote something, with all their text, in party order. */
@@ -134,14 +152,20 @@ export const withSummary = (save: Save, prompt: ScenePrompt): Save => ({
 /** Asks the AI for a new prompt from the act as it is now. Throws an Error with a message for the players. */
 export async function summarizeAct(save: Save, story = save.play?.story ?? []): Promise<ScenePrompt> {
   const { earlier, current } = actPieces(save, story)
-  const contributions = contributionsFrom(current, save.setup.party)
+  const group = isGroupAct(current)
+  const contributions = group ? groupContributions(current) : contributionsFrom(current, save.setup.party)
   if (!contributions.length) throw new Error('Write something in this act first, then the AI can summarize it.')
   const total = contributions.reduce((sum, c) => sum + c.text.length, 0)
-  if (total > MAX_TOTAL_CHARS) {
-    throw new Error(`The act is too long to summarize at once (${total} of ${MAX_TOTAL_CHARS} characters).`)
+  const limit = group ? MAX_GROUP_CHARS : MAX_TOTAL_CHARS
+  if (total > limit) {
+    throw new Error(`The act is too long to summarize at once (${total} of ${limit} characters).`)
   }
   // No art style: every picture is drawn in one fixed look (BASE_LOOK), and the style is put on afterwards
-  const summary = await summarizeContributions({ contributions, story_context: storyContext(save, earlier) })
+  const summary = await summarizeContributions({
+    contributions,
+    story_context: storyContext(save, earlier),
+    ...(group && { mode: 'group' as const }),
+  })
   return {
     act: currentAct(save),
     source: current.map((p) => ({ ...p })),

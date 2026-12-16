@@ -4,19 +4,26 @@ import PixelScene from '../components/pixel-scene/PixelScene'
 import { ActSteps, Button, GuideHint, MusicToggle, Panel, SectionTitle } from '../components/ui'
 import { canDictate, useDictation } from '../audio/useDictation'
 import VoiceMeter from '../components/ui/VoiceMeter'
-import { actStart, loadSave, storeSave, type Save, type ActState } from '../data/saves'
-import { editStory, splitStory, storyText, wordsByHero, type StoryPiece } from '../data/story'
+import { actStart, loadSave, storeSave, type Save, type ActState, type InputMode } from '../data/saves'
+import { editStory, GROUP_AUTHOR, splitStory, storyText, wordsByHero, type StoryPiece } from '../data/story'
 import { GUIDANCE } from '../data/guidance'
 import { roman } from '../data/roman'
 import styles from './StoryPage.module.css'
 
 type SaveState = 'saved' | 'saving' | 'failed'
 
+/** What the whole table said, in a neutral colour that is no hero's */
+const GROUP_COLOR = '#d9d2c3'
+
 const saveId = () => new URLSearchParams(window.location.search).get('save')
 
 /**
  * The shared story: every player writes in one field, like a shared document.
  * Pick who is writing, and what they type shows in their hero's colour. Changes save on their own.
+ *
+ * "Whole table" mode is for a group at one device: the discussion is recorded, and what the browser hears is
+ * written into the same box under the Group author, to be fixed by hand afterwards. The drawing page then asks
+ * the AI to keep what the group agreed on.
  */
 export default function StoryPage() {
   const id = useRef(saveId())
@@ -26,6 +33,10 @@ export default function StoryPage() {
   /** The whole story, every act */
   const [story, setStory] = useState<StoryPiece[]>([])
   const [writer, setWriter] = useState<string | null>(null)
+  const [mode, setMode] = useState<InputMode>('players')
+  const group = mode === 'group'
+  /** Who new text belongs to: the chosen hero, or the whole table */
+  const author = group ? GROUP_AUTHOR : writer
   const [saveState, setSaveState] = useState<SaveState>('saved')
   /** The box holds only the act being written; earlier acts are shown apart, under "Story so far" */
   const { earlier, current: pieces } = splitStory(story, actStart(save?.play, save?.play?.act ?? 1))
@@ -65,11 +76,12 @@ export default function StoryPage() {
       setGmDirection(loaded.play?.gmDirection ?? '')
       setStory(loaded.play?.story ?? [])
       setWriter(loaded.setup.party[0]?.id ?? null)
+      setMode(loaded.play?.inputMode ?? 'players')
     })
   }, [])
 
   /** Saves a moment after the last change, so typing does not send a save per key. */
-  const keep = (next: StoryPiece[], delay = 600, direction = gmDirection) => {
+  const keep = (next: StoryPiece[], delay = 600, direction = gmDirection, inputMode = mode) => {
     if (!save || !id.current) return
     setSaveState('saving')
     window.clearTimeout(timer.current)
@@ -84,6 +96,7 @@ export default function StoryPage() {
             act: save.play?.act ?? 1,
             actState: save.play?.actState ?? 'writing',
             gmDirection: direction,
+            inputMode,
             story: next,
           },
         })
@@ -95,8 +108,8 @@ export default function StoryPage() {
   }
 
   const type = (text: string) => {
-    if (!writer) return
-    const next = [...earlier, ...editStory(pieces, text, writer)]
+    if (!author) return
+    const next = [...earlier, ...editStory(pieces, text, author)]
     setStory(next)
     keep(next)
     setTyping(true)
@@ -105,16 +118,42 @@ export default function StoryPage() {
     wake()
   }
 
-  /** A spoken phrase goes in where the cursor is, from whoever is writing. */
-  const dictation = useDictation((phrase) => {
-    if (!phrase) return
-    const text = storyText(pieces)
+  /** A spoken phrase from one player goes in where the cursor is. */
+  const sayAtCursor = (text: string, phrase: string) => {
     const at = field.current?.selectionEnd ?? text.length
     const spaced = at > 0 && !/\s/.test(text[at - 1]) && /^\w/.test(phrase) ? ` ${phrase}` : phrase
     type(text.slice(0, at) + spaced + text.slice(at))
     setCaret(at + spaced.length) // The field may not have focus while speaking, so move the drawn cursor too
     requestAnimationFrame(() => field.current?.setSelectionRange(at + spaced.length, at + spaced.length))
-  })
+  }
+
+  /**
+   * A spoken phrase goes in where the cursor is, from whoever is writing. The whole table's discussion goes
+   * at the end instead, one phrase per line, so the transcript reads in the order it was said.
+   */
+  const dictation = useDictation(
+    (phrase) => {
+      if (!phrase) return
+      const text = storyText(pieces)
+      if (group) {
+        const joined = text && !text.endsWith('\n') ? `${text}\n${phrase}` : text + phrase
+        type(joined)
+        setCaret(joined.length)
+        return
+      }
+      sayAtCursor(text, phrase)
+    },
+    { keepGoing: group },
+  )
+
+
+  /** Each player on their own, or the whole table at once. Switching stops any recording. */
+  const switchMode = (next: InputMode) => {
+    if (next === mode) return
+    if (dictation.listening) dictation.stop()
+    setMode(next)
+    keep(story, 0, gmDirection, next)
+  }
 
   if (missing) {
     return (
@@ -127,7 +166,8 @@ export default function StoryPage() {
   if (!save) return <Frame>Loading the story…</Frame>
 
   const { party } = save.setup
-  const color = (heroId: string) => party.find((h) => h.id === heroId)?.color ?? 'inherit'
+  const color = (heroId: string) =>
+    heroId === GROUP_AUTHOR ? GROUP_COLOR : (party.find((h) => h.id === heroId)?.color ?? 'inherit')
   const text = storyText(pieces)
   const counts = wordsByHero(pieces)
   const totalWords = Object.values(counts).reduce((sum, n) => sum + n, 0)
@@ -162,7 +202,13 @@ export default function StoryPage() {
       await storeSave(id.current, {
         ...save,
         phase: 'playing',
-        play: { ...save.play, act: save.play?.act ?? 1, actState: save.play?.actState ?? 'writing', story },
+        play: {
+          ...save.play,
+          act: save.play?.act ?? 1,
+          actState: save.play?.actState ?? 'writing',
+          inputMode: mode,
+          story,
+        },
       })
     } catch {
       return setSaveState('failed')
@@ -170,7 +216,8 @@ export default function StoryPage() {
     window.location.href = `/draw?save=${encodeURIComponent(id.current)}`
   }
 
-  const writing = party.find((h) => h.id === writer)
+  const writing = group ? undefined : party.find((h) => h.id === writer)
+  const groupWords = counts[GROUP_AUTHOR] ?? 0
 
   /** Our own cursor: a bar in the writer's colour with their portrait as a flag on top, like a shared document */
   const showCursor = writing !== undefined && (focused || dictation.listening)
@@ -237,45 +284,75 @@ export default function StoryPage() {
         </div>
       </div>
       <div className={styles.toolbar} style={{ '--writer': writing?.color } as CSSProperties}>
-        <span className={styles.label}>Writing as</span>
-        <div className={styles.writers} role="radiogroup" aria-label="Who is writing">
-          {party.map((hero) => (
+        <div className={styles.modes} role="radiogroup" aria-label="How you describe the scene">
+          {(
+            [
+              ['players', 'Each player'],
+              ['group', 'Whole table'],
+            ] as const
+          ).map(([value, label]) => (
             <button
-              key={hero.id}
+              key={value}
               type="button"
               role="radio"
-              aria-checked={writer === hero.id}
-              className={styles.writer}
-              style={{ '--hero': hero.color } as CSSProperties}
-              onClick={() => setWriter(hero.id)}
+              aria-checked={mode === value}
+              className={styles.mode}
+              onClick={() => switchMode(value)}
             >
-              <HeroPortrait classId={hero.classId} color={hero.color} scale={2} label={hero.name} />
-              <span>{hero.name}</span>
-              <span className={styles.count} title={`${counts[hero.id] ?? 0} words written`}>
-                {counts[hero.id] ?? 0}
-              </span>
+              {label}
             </button>
           ))}
         </div>
-        {canDictate && (
-          <button
-            type="button"
-            className={dictation.listening ? `${styles.mic} ${styles.micOn}` : styles.mic}
-            aria-pressed={dictation.listening}
-            onClick={dictation.listening ? dictation.stop : dictation.start}
-          >
-            {dictation.listening ? (
-              <>
-                <VoiceMeter />
-                <span>Listening</span>
-                <span className={styles.stop} aria-label="Stop">
-                  ■
-                </span>
-              </>
-            ) : (
-              '🎤 Speak'
+        {group ? (
+          <RecordButton
+            listening={dictation.listening}
+            words={groupWords}
+            onStart={dictation.start}
+            onStop={dictation.stop}
+          />
+        ) : (
+          <>
+            <span className={styles.label}>Writing as</span>
+            <div className={styles.writers} role="radiogroup" aria-label="Who is writing">
+              {party.map((hero) => (
+                <button
+                  key={hero.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={writer === hero.id}
+                  className={styles.writer}
+                  style={{ '--hero': hero.color } as CSSProperties}
+                  onClick={() => setWriter(hero.id)}
+                >
+                  <HeroPortrait classId={hero.classId} color={hero.color} scale={2} label={hero.name} />
+                  <span>{hero.name}</span>
+                  <span className={styles.count} title={`${counts[hero.id] ?? 0} words written`}>
+                    {counts[hero.id] ?? 0}
+                  </span>
+                </button>
+              ))}
+            </div>
+            {canDictate && (
+              <button
+                type="button"
+                className={dictation.listening ? `${styles.mic} ${styles.micOn}` : styles.mic}
+                aria-pressed={dictation.listening}
+                onClick={dictation.listening ? dictation.stop : dictation.start}
+              >
+                {dictation.listening ? (
+                  <>
+                    <VoiceMeter />
+                    <span>Listening</span>
+                    <span className={styles.stop} aria-label="Stop">
+                      ■
+                    </span>
+                  </>
+                ) : (
+                  '🎤 Speak'
+                )}
+              </button>
             )}
-          </button>
+          </>
         )}
       </div>
       {/* Shown only when something is going on; the field's placeholder already says how to write */}
@@ -283,7 +360,15 @@ export default function StoryPage() {
         <p className={dictation.listening ? `${styles.hint} ${styles.listening}` : styles.hint} role="status">
           {dictation.error
             ? `${dictation.error}. You can still type in the box.`
-            : dictation.heard || `Listening to ${writing?.name ?? 'you'}… speak now, then press ■ to finish.`}
+            : dictation.heard ||
+              (group
+                ? 'Recording the whole table… talk the scene through, then press ■ Stop.'
+                : `Listening to ${writing?.name ?? 'you'}… speak now, then press ■ to finish.`)}
+        </p>
+      )}
+      {group && !dictation.listening && !dictation.error && groupWords > 0 && (
+        <p className={styles.hint} role="status">
+          Fix any misheard words in the box. The AI keeps what the table agreed on and leaves out the rest.
         </p>
       )}
       <div
@@ -319,7 +404,11 @@ export default function StoryPage() {
           ref={field}
           className={styles.field}
           value={text}
-          placeholder={`${writing ? `${writing.name}: ` : ''}type what happens next${canDictate ? ', or press 🎤 Speak' : ''}…`}
+          placeholder={
+            group
+              ? `${canDictate ? 'Press ● Record discussion and talk the scene through together, or type' : 'Type'} what the table agreed on…`
+              : `${writing ? `${writing.name}: ` : ''}type what happens next${canDictate ? ', or press 🎤 Speak' : ''}…`
+          }
           spellCheck={false}
           style={{ caretColor: showCursor ? 'transparent' : undefined }}
           onChange={(e) => {
@@ -352,6 +441,48 @@ export default function StoryPage() {
         </Button>
       </div>
     </Frame>
+  )
+}
+
+/** The one big button of "Whole table" mode: records the discussion until it is pressed again. */
+function RecordButton({
+  listening,
+  words,
+  onStart,
+  onStop,
+}: {
+  listening: boolean
+  words: number
+  onStart: () => void
+  onStop: () => void
+}) {
+  if (!canDictate) {
+    return (
+      <p className={styles.recordMissing}>Recording needs Chrome or Edge. You can type what the table agreed on.</p>
+    )
+  }
+  return (
+    <button
+      type="button"
+      className={listening ? `${styles.record} ${styles.recordOn}` : styles.record}
+      aria-pressed={listening}
+      onClick={listening ? onStop : onStart}
+    >
+      {listening ? (
+        <>
+          <VoiceMeter />
+          <span>Recording discussion</span>
+          <span className={styles.stop} aria-label="Stop">
+            ■
+          </span>
+        </>
+      ) : (
+        <>
+          <span className={styles.recordDot} aria-hidden="true" />
+          {words > 0 ? 'Record more discussion' : 'Record discussion'}
+        </>
+      )}
+    </button>
   )
 }
 

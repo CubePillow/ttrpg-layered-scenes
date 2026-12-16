@@ -5,7 +5,9 @@ import {
   chooseAlternative,
   chosenSummary,
   contributionsFrom,
+  groupContributions,
   isEdited,
+  isGroupAct,
   isStale,
   openConflicts,
   promptOfAct,
@@ -55,6 +57,39 @@ const saveWith = (scenePrompt: ScenePrompt | undefined, story = pieces, play: Pa
   phase: 'playing',
   setup: { title: 'The Ashen Lantern', count: 3, party, style: 'pixel', gameId: null },
   play: { act: 1, actState: 'writing', story, scenePrompt, ...play },
+})
+
+describe('a whole-table discussion', () => {
+  const talk: StoryPiece[] = [
+    { heroId: 'group', text: 'ok so night in the woods\na bear, no, a wolf\n' },
+    { heroId: 'h1', text: 'Mira typed this.' },
+    { heroId: 'group', text: '\nand a dragon chases it' },
+  ]
+
+  it('is told apart from the players’ own texts', () => {
+    expect(isGroupAct(talk)).toBe(true)
+    expect(isGroupAct(pieces)).toBe(false)
+    expect(isGroupAct([{ heroId: 'group', text: '  \n' }, ...pieces])).toBe(false) // Nothing was said yet
+  })
+
+  it('goes to the AI as one transcript in the order it was said, without any hero’s name', () => {
+    expect(groupContributions(talk)).toEqual([
+      {
+        player_id: 'group',
+        player_name: 'Group',
+        character: '',
+        text: 'ok so night in the woods a bear, no, a wolf Mira typed this. and a dragon chases it',
+      },
+    ])
+  })
+
+  it('is cut into parts that fit the backend', () => {
+    const long = Array.from({ length: 1500 }, () => 'word').join(' ')
+    const parts = groupContributions([{ heroId: 'group', text: long }])
+    expect(parts.length).toBe(4)
+    expect(parts.every((p) => p.text.length <= 2000 && p.player_id === 'group')).toBe(true)
+    expect(parts.map((p) => p.text).join(' ')).toBe(long)
+  })
 })
 
 describe('contributions', () => {
