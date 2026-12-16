@@ -9,6 +9,15 @@ import {
 } from 'react'
 import PixelScene from '../components/pixel-scene/PixelScene'
 import {
+  CloseIcon,
+  EyeIcon,
+  LassoIcon,
+  MoveIcon,
+  RectangleIcon,
+  ScissorsIcon,
+  TrashIcon,
+} from '../components/ui/PixelIcons'
+import {
   ActSteps,
   Button,
   Chip,
@@ -1025,22 +1034,25 @@ export default function LayersPage() {
                     selected={tool === 'move'}
                     onClick={() => setTool('move')}
                     title="Move layers and the selected part"
+                    aria-label="Move"
                   >
-                    Move
+                    <MoveIcon />
                   </Chip>
                   <Chip
                     selected={tool === 'rect'}
                     onClick={() => setTool('rect')}
                     title="Select a rectangle of the layer. Shift adds to the selection, Ctrl takes away from it"
+                    aria-label="Rectangle"
                   >
-                    Rectangle
+                    <RectangleIcon />
                   </Chip>
                   <Chip
                     selected={tool === 'lasso'}
                     onClick={() => setTool('lasso')}
                     title="Select a free shape of the layer. Shift adds to the selection, Ctrl takes away from it"
+                    aria-label="Lasso"
                   >
-                    Lasso
+                    <LassoIcon />
                   </Chip>
                   {shapes.length > 0 && (
                     <>
@@ -1048,15 +1060,19 @@ export default function LayersPage() {
                         onClick={() => void cutSelection('split')}
                         disabled={working || editing}
                         title="Make the selected part a layer of its own, above this one"
+                        aria-label="Cut to new layer"
+                        className={styles.cutButton}
                       >
-                        Cut to new layer
+                        <ScissorsIcon />
+                        New layer
                       </Button>
                       <Button
                         onClick={() => void cutSelection('delete')}
                         disabled={working || editing}
                         title="Delete the selected part from this layer"
+                        aria-label="Delete"
                       >
-                        Delete
+                        <CloseIcon />
                       </Button>
                     </>
                   )}
@@ -1318,7 +1334,7 @@ export default function LayersPage() {
                               title="Delete this layer"
                               onClick={() => remove(i)}
                             >
-                              <BinIcon />
+                              <TrashIcon />
                             </button>
                           )}
                         </span>
@@ -1392,27 +1408,6 @@ export default function LayersPage() {
   )
 }
 
-/** A small pixel eye; struck through when the layer is hidden. */
-function EyeIcon({ open }: { open: boolean }) {
-  return (
-    <svg width="18" height="14" viewBox="0 0 9 7" shapeRendering="crispEdges" aria-hidden="true" fill="currentColor">
-      <rect x="3" y="1" width="3" height="1" />
-      <rect x="1" y="2" width="2" height="1" />
-      <rect x="6" y="2" width="2" height="1" />
-      <rect x="0" y="3" width="1" height="1" />
-      <rect x="8" y="3" width="1" height="1" />
-      <rect x="1" y="4" width="2" height="1" />
-      <rect x="6" y="4" width="2" height="1" />
-      <rect x="3" y="5" width="3" height="1" />
-      {open ? (
-        <rect x="4" y="3" width="1" height="1" />
-      ) : (
-        <path d="M0 6h1v1H0zM1 5h1v1H1zM7 1h1v1H7zM8 0h1v1H8zM2 4h1v1H2zM3 3h1v1H3zM5 3h1v1H5zM6 2h1v1H6zM4 3h1v1H4z" />
-      )}
-    </svg>
-  )
-}
-
 /** A solid and an outlined pixel triangle on either side of a dashed line: the picture turned over. */
 function FlipIcon() {
   return (
@@ -1438,20 +1433,6 @@ function FlipIcon() {
       <rect x="5" y="4" width="1" height="1" />
       <rect x="5" y="6" width="1" height="1" />
       <rect x="5" y="8" width="1" height="1" />
-    </svg>
-  )
-}
-
-/** A small pixel bin. */
-function BinIcon() {
-  return (
-    <svg width="12" height="14" viewBox="0 0 6 7" shapeRendering="crispEdges" aria-hidden="true" fill="currentColor">
-      <rect x="2" y="0" width="2" height="1" />
-      <rect x="0" y="1" width="6" height="1" />
-      <rect x="1" y="2" width="1" height="5" />
-      <rect x="3" y="2" width="1" height="4" />
-      <rect x="4" y="2" width="1" height="5" />
-      <rect x="1" y="6" width="4" height="1" />
     </svg>
   )
 }
