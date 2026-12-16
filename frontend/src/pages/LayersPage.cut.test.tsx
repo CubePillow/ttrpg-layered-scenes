@@ -140,7 +140,17 @@ const drag = (target: Element, from: [number, number], to: [number, number], mod
   fireEvent.pointerUp(target, { clientX: to[0], clientY: to[1], pointerId: 1 })
 }
 const outline = () => screen.getByTestId('selection')
-const outlines = () => outline().querySelectorAll('polygon').length / 2 // Each shape is drawn twice, light and dark
+/** The outline is one path (drawn twice, light and dark): a ring for each selected area and each hole in it */
+const outlinePath = () => outline().querySelector('path')?.getAttribute('d') ?? ''
+const outlines = () => outlinePath().split('M').length - 1
+/** The bounds of the outline, on the picture */
+const box = () => {
+  const n = (outlinePath().match(/[\d.]+/g) ?? []).map(Number)
+  const xs = n.filter((_, i) => i % 2 === 0)
+  const ys = n.filter((_, i) => i % 2 === 1)
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+}
+const expectBox = (want: number[]) => box().forEach((n, i) => expect(Math.abs(n - want[i])).toBeLessThan(0.005))
 /** What the toolbar and the save indicator say */
 const said = () =>
   screen
@@ -161,18 +171,41 @@ describe('selecting', () => {
   it('draws a rectangle, adds with Shift, takes away with Ctrl, and clears with a click', async () => {
     await selectOnCottage()
     expect(outlines()).toBe(1)
-    expect(outline().querySelector('polygon')!.getAttribute('points')).toBe('0.1,0.1 0.5,0.1 0.5,0.5 0.1,0.5')
+    expectBox([0.1, 0.1, 0.5, 0.5])
 
     drag(outline(), [60, 60], [90, 90], { shiftKey: true })
-    expect(outlines()).toBe(2)
+    expect(outlines()).toBe(2) // Apart from the first area, so an outline of its own
     drag(outline(), [20, 20], [30, 30], { ctrlKey: true })
-    expect(outlines()).toBe(3)
+    expect(outlines()).toBe(3) // A hole in the first area, with an outline of its own
 
     drag(outline(), [5, 5], [20, 30]) // A plain drag starts again
     expect(outlines()).toBe(1)
     fireEvent.pointerDown(outline(), { clientX: 70, clientY: 70, pointerId: 1 })
     fireEvent.pointerUp(outline(), { clientX: 70, clientY: 70, pointerId: 1 })
     expect(outlines()).toBe(0)
+  })
+
+  it('joins an area added by Shift to the selection (a union) and cuts one taken away by Ctrl out of it (a difference)', async () => {
+    await selectOnCottage()
+    drag(outline(), [30, 30], [80, 80], { shiftKey: true }) // Overlaps the first area
+    expect(outlines()).toBe(1) // One outline round both
+    expectBox([0.1, 0.1, 0.8, 0.8])
+    drag(outline(), [60, 0], [100, 100], { ctrlKey: true }) // Takes a strip off the right side
+    expect(outlines()).toBe(1)
+    expectBox([0.1, 0.1, 0.6, 0.8])
+  })
+
+  it('shows a new selection alone as soon as it is started, and the combined one while Shift or Ctrl is held', async () => {
+    await selectOnCottage()
+    const target = outline()
+    fireEvent.pointerDown(target, { clientX: 60, clientY: 60, pointerId: 1 })
+    fireEvent.pointerMove(target, { clientX: 90, clientY: 90, pointerId: 1 })
+    expectBox([0.6, 0.6, 0.9, 0.9]) // The old area is gone while the new one is drawn
+    fireEvent.pointerUp(target, { clientX: 90, clientY: 90, pointerId: 1 })
+    fireEvent.pointerDown(target, { clientX: 10, clientY: 10, pointerId: 1, shiftKey: true })
+    fireEvent.pointerMove(target, { clientX: 20, clientY: 20, pointerId: 1, shiftKey: true })
+    expectBox([0.1, 0.1, 0.9, 0.9]) // Both, before the pointer is let go
+    fireEvent.pointerUp(target, { clientX: 20, clientY: 20, pointerId: 1 })
   })
 
   it('draws a lasso from the points the pointer went through', async () => {
@@ -184,7 +217,8 @@ describe('selecting', () => {
     fireEvent.pointerMove(target, { clientX: 40, clientY: 10, pointerId: 1 })
     fireEvent.pointerMove(target, { clientX: 40, clientY: 40, pointerId: 1 })
     fireEvent.pointerUp(target, { clientX: 40, clientY: 40, pointerId: 1 })
-    expect(outline().querySelector('polygon')!.getAttribute('points')).toBe('0.1,0.1 0.4,0.1 0.4,0.4')
+    expect(outlines()).toBe(1)
+    expectBox([0.1, 0.1, 0.4, 0.4])
   })
 
   it('asks for a layer first when none is picked', async () => {
@@ -295,15 +329,13 @@ describe('the selected part', () => {
     expect(change!.map((n) => Math.round(n * 1000) / 1000)).toEqual([1, 0, 0, 1, 0.1, 0]) // A move by 0.1 across
     await waitFor(() => expect(pixelized).toHaveLength(before + 1))
     // The outline went along, and the part is one step for Undo
-    await waitFor(() => expect(outline().querySelector('polygon')!.getAttribute('points')).toMatch(/^0\.2,0\.1 /))
+    await waitFor(() => expect(Math.abs(box()[0] - 0.2)).toBeLessThan(0.005))
     // Undo keeps the selection, where it was before the move
     fireEvent.click(button(/Undo/))
-    await waitFor(() =>
-      expect(outline().querySelector('polygon')!.getAttribute('points')).toBe('0.1,0.1 0.5,0.1 0.5,0.5 0.1,0.5'),
-    )
+    await waitFor(() => expect(Math.abs(box()[0] - 0.1)).toBeLessThan(0.005))
     expect(names()).toEqual(['Background', 'cottage', 'fox'])
     fireEvent.click(button(/Redo/)) // And Redo the selection that went with the move
-    await waitFor(() => expect(outline().querySelector('polygon')!.getAttribute('points')).toMatch(/^0\.2,0\.1 /))
+    await waitFor(() => expect(Math.abs(box()[0] - 0.2)).toBeLessThan(0.005))
   })
 
   it('does nothing for a click on the frame', async () => {

@@ -1,6 +1,7 @@
 import {
   Fragment,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -28,7 +29,7 @@ import { editStory, splitStory, storyText, type StoryPiece } from '../data/story
 import { exportLayersZip, exportScenePng, fileSafe, pictureSize } from '../data/exportScene'
 import { resizedBox, rotatedBy } from '../data/layerTransform'
 import { apply, frameBounds, frameChange, placeLike, type Frame, type Point } from '../data/affine'
-import { bakeSelection, previewSelection, type Shape } from '../data/layerCut'
+import { bakeSelection, previewSelection, selectionOutline, type Shape } from '../data/layerCut'
 import styles from './LayersPage.module.css'
 
 const MAX_OBJECTS = 8
@@ -303,7 +304,7 @@ export default function LayersPage() {
   const shapes = selected !== null && selection.layer === selected ? selection.shapes : NO_SELECTION.shapes
   const turnedFrame = selected !== null && selection.layer === selected ? selection.frame : undefined
   /** The shape being drawn, and how: the tool, whether it adds or subtracts, and the shapes kept from before */
-  const [draft, setDraft] = useState<Shape | null>(null)
+  const [draft, setDraft] = useState<{ shape: Shape; keep: Shape[] } | null>(null)
   const sketch = useRef<{
     tool: 'rect' | 'lasso'
     op: Shape['op']
@@ -587,6 +588,9 @@ export default function LayersPage() {
   const chosen = selected !== null ? layers[selected] : undefined
   /** The selected part of the chosen layer, once it is made ready to be shown moving */
   const part = made && made.layer === chosen && made.shapes === shapes ? made : null
+  /** What the outline shows: the selection, or while a shape is drawn the selection it is being added to or cut from */
+  const shownShapes = useMemo(() => (draft ? [...draft.keep, draft.shape] : shapes), [draft, shapes])
+  const outline = useMemo(() => selectionOutline(shownShapes), [shownShapes])
   useEffect(() => {
     if (!chosen || shapes.length === 0) return
     let current = true
@@ -764,7 +768,7 @@ export default function LayersPage() {
     ) {
       s.points = [...s.points, point]
     }
-    setDraft({ op: s.op, polygon: outlineOf(s) })
+    setDraft({ shape: { op: s.op, polygon: outlineOf(s) }, keep: s.keep })
   }
 
   const endSketch = () => {
@@ -1219,18 +1223,30 @@ export default function LayersPage() {
                     onPointerUp={endSketch}
                     onPointerCancel={endSketch}
                   >
-                    {[
-                      ...(lifted && part ? shapes.map((s) => followShape(s, frameChange(part.frame, lifted))) : shapes),
-                      ...(draft ? [draft] : []),
-                    ].map((shape, n) => {
-                      const points = shape.polygon.map((point) => `${point.x},${point.y}`).join(' ')
-                      return (
-                        <Fragment key={n}>
-                          <polygon points={points} className={styles.outlineLight} vectorEffect="non-scaling-stroke" />
-                          <polygon points={points} className={styles.outlineDark} vectorEffect="non-scaling-stroke" />
-                        </Fragment>
-                      )
-                    })}
+                    {outline.length > 0 &&
+                      (() => {
+                        // The outline goes with the part while it is dragged
+                        const change = lifted && part && !draft ? frameChange(part.frame, lifted) : null
+                        const d = outline
+                          .map(
+                            (ring) =>
+                              'M' +
+                              ring
+                                .map((point) => {
+                                  const p = change ? apply(change, point) : point
+                                  return `${p.x} ${p.y}`
+                                })
+                                .join('L') +
+                              'Z',
+                          )
+                          .join('')
+                        return (
+                          <>
+                            <path d={d} fillRule="evenodd" className={styles.outlineLight} vectorEffect="non-scaling-stroke" />
+                            <path d={d} fillRule="evenodd" className={styles.outlineDark} vectorEffect="non-scaling-stroke" />
+                          </>
+                        )
+                      })()}
                   </svg>
                 </div>
 

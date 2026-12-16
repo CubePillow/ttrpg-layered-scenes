@@ -194,19 +194,80 @@ export async function bakeSelection(
   return { rest: restCanvas.toDataURL(), part: alone.toDataURL() }
 }
 
+/** The grid the selection's outline is traced on: cells of about one pixel of the stage */
+const OUTLINE_SIZE = 512
+
 /**
- * The box round a selection, as editors show it: the bounds of what was selected (the added shapes, cut to the
- * picture), upright and not mirrored. Null when nothing is selected.
+ * The edges of a mask as closed outlines (corners in cells): one ring round each selected area and one round each
+ * hole, so what is selected shows as it is, however the shapes were added and taken away.
+ */
+export function traceOutline(mask: Uint8Array, width: number, height: number): Point[][] {
+  const inside = (x: number, y: number) => x >= 0 && y >= 0 && x < width && y < height && mask[y * width + x] === 1
+  const stride = width + 1
+  const from: number[] = []
+  const to: number[] = []
+  const startsAt = new Map<number, number[]>()
+  const edge = (x0: number, y0: number, x1: number, y1: number) => {
+    const a = y0 * stride + x0
+    startsAt.set(a, [...(startsAt.get(a) ?? []), from.length])
+    from.push(a)
+    to.push(y1 * stride + x1)
+  }
+  // Every side of a selected cell that faces an unselected one, walked with the selected cell on the right
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (!inside(x, y)) continue
+      if (!inside(x, y - 1)) edge(x, y, x + 1, y)
+      if (!inside(x + 1, y)) edge(x + 1, y, x + 1, y + 1)
+      if (!inside(x, y + 1)) edge(x + 1, y + 1, x, y + 1)
+      if (!inside(x - 1, y)) edge(x, y + 1, x, y)
+    }
+  }
+  const used = new Array<boolean>(from.length).fill(false)
+  const rings: Point[][] = []
+  for (let first = 0; first < from.length; first++) {
+    if (used[first]) continue
+    const keys: number[] = []
+    for (let at: number | undefined = first; at !== undefined;) {
+      used[at] = true
+      keys.push(from[at])
+      at = startsAt.get(to[at])?.find((id) => !used[id])
+    }
+    const corners = keys.map((k) => ({ x: k % stride, y: Math.floor(k / stride) }))
+    // Only the corners where the outline turns
+    rings.push(
+      corners.filter((c, n) => {
+        const before = corners[(n + corners.length - 1) % corners.length]
+        const after = corners[(n + 1) % corners.length]
+        return (c.x - before.x) * (after.y - c.y) !== (c.y - before.y) * (after.x - c.x)
+      }),
+    )
+  }
+  return rings
+}
+
+/**
+ * The outline of what the shapes select together, on the stage (shares of the picture): added shapes make a union,
+ * taken-away shapes cut out of it, and a hole gets an outline of its own.
+ */
+export function selectionOutline(shapes: Shape[]): Point[][] {
+  if (!shapes.some((s) => s.op === 'add')) return []
+  const size = OUTLINE_SIZE
+  const mask = selectionMask(shapesInPixels(shapes, [1 / size, 0, 0, 1 / size, 0, 0]), size, size)
+  return traceOutline(mask, size, size).map((ring) => ring.map((p) => ({ x: p.x / size, y: p.y / size })))
+}
+
+/**
+ * The box round a selection, as editors show it: the bounds of what is selected (added shapes less the taken-away
+ * ones, cut to the picture), upright and not mirrored. Null when nothing is selected.
  */
 export function selectionFrame(shapes: Shape[]): Frame | null {
-  const points = shapes.filter((s) => s.op === 'add').flatMap((s) => s.polygon)
+  const points = selectionOutline(shapes).flat()
   if (points.length === 0) return null
-  const clip = (n: number) => Math.min(1, Math.max(0, n))
-  const x0 = clip(Math.min(...points.map((p) => p.x)))
-  const x1 = clip(Math.max(...points.map((p) => p.x)))
-  const y0 = clip(Math.min(...points.map((p) => p.y)))
-  const y1 = clip(Math.max(...points.map((p) => p.y)))
-  if (x1 - x0 <= 0 || y1 - y0 <= 0) return null
+  const x0 = Math.min(...points.map((p) => p.x))
+  const x1 = Math.max(...points.map((p) => p.x))
+  const y0 = Math.min(...points.map((p) => p.y))
+  const y1 = Math.max(...points.map((p) => p.y))
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, rotation: 0, flipped: false }
 }
 

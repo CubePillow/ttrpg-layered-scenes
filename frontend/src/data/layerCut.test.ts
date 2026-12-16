@@ -5,8 +5,10 @@ import {
   polygonMask,
   selectionFrame,
   selectionMask,
+  selectionOutline,
   shapesInPixels,
   splitByMask,
+  traceOutline,
   type Shape,
 } from './layerCut'
 
@@ -181,22 +183,119 @@ describe('hasContent for pixel art', () => {
   })
 })
 
-describe('selectionFrame', () => {
-  it('is the bounds of the added shapes, upright, and ignores what was taken away', () => {
-    const shapes: Shape[] = [
-      { op: 'add', polygon: rect(0.1, 0.2, 0.3, 0.4) },
-      { op: 'add', polygon: rect(0.5, 0.5, 0.6, 0.9) },
-      { op: 'subtract', polygon: rect(0, 0, 1, 1) },
-    ]
-    const frame = selectionFrame(shapes)!
-    expect([frame.x, frame.y, frame.rotation, frame.flipped]).toEqual([0.1, 0.2, 0, false])
-    expect(frame.w).toBeCloseTo(0.5)
-    expect(frame.h).toBeCloseTo(0.7)
+/** The area an outline's rings enclose, in the units of its points (a hole counts against it) */
+const enclosed = (rings: { x: number; y: number }[][]) =>
+  Math.abs(
+    rings.reduce(
+      (sum, ring) =>
+        sum +
+        ring.reduce((a, p, n) => a + (p.x * ring[(n + 1) % ring.length].y - ring[(n + 1) % ring.length].x * p.y), 0) /
+          2,
+      0,
+    ),
+  )
+
+describe('traceOutline', () => {
+  const maskOf = (width: number, height: number, inside: (x: number, y: number) => boolean) => {
+    const mask = new Uint8Array(width * height)
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) mask[y * width + x] = inside(x, y) ? 1 : 0
+    return mask
+  }
+
+  it('is one ring of four corners round a rectangle', () => {
+    const rings = traceOutline(
+      maskOf(8, 8, (x, y) => x >= 2 && x < 6 && y >= 1 && y < 4),
+      8,
+      8,
+    )
+    expect(rings).toHaveLength(1)
+    expect(rings[0]).toHaveLength(4)
+    expect(enclosed(rings)).toBe(12)
   })
 
-  it('is cut to the picture, and is null without a selection', () => {
-    const frame = selectionFrame([{ op: 'add', polygon: rect(-0.2, 0.5, 0.4, 1.3) }])!
-    expect([frame.x, frame.y, frame.w, frame.h]).toEqual([0, 0.5, 0.4, 0.5])
+  it('gives a hole a ring of its own, and two apart areas one ring each', () => {
+    const hole = traceOutline(
+      maskOf(10, 10, (x, y) => x >= 1 && x < 9 && y >= 1 && y < 9 && !(x >= 4 && x < 6 && y >= 4 && y < 6)),
+      10,
+      10,
+    )
+    expect(hole).toHaveLength(2)
+    expect(enclosed(hole)).toBe(64 - 4)
+    const apart = traceOutline(
+      maskOf(10, 4, (x) => x < 3 || x >= 6),
+      10,
+      4,
+    )
+    expect(apart).toHaveLength(2)
+  })
+
+  it('encloses exactly the selected cells for any shape, also one that touches itself at a corner', () => {
+    const mask = maskOf(9, 9, (x, y) => (x + y) % 2 === 0 || (x >= 3 && x < 6 && y >= 3 && y < 6))
+    const cells = mask.reduce((n, v) => n + v, 0)
+    expect(enclosed(traceOutline(mask, 9, 9))).toBe(cells)
+  })
+
+  it('is empty for nothing selected', () => {
+    expect(traceOutline(new Uint8Array(16), 4, 4)).toEqual([])
+  })
+})
+
+describe('selectionOutline', () => {
+  it('makes a union of what is added and a difference of what is taken away', () => {
+    const area = (shapes: Shape[]) => enclosed(selectionOutline(shapes))
+    const a: Shape = { op: 'add', polygon: rect(0.1, 0.1, 0.5, 0.5) }
+    const b: Shape = { op: 'add', polygon: rect(0.3, 0.3, 0.7, 0.7) }
+    const out: Shape = { op: 'subtract', polygon: rect(0.3, 0.3, 0.5, 0.5) }
+    expect(area([a])).toBeCloseTo(0.16, 2)
+    expect(area([a, b])).toBeCloseTo(0.16 + 0.16 - 0.04, 2) // The overlap counts once
+    expect(area([a, out])).toBeCloseTo(0.16 - 0.04, 2)
+    expect(selectionOutline([a, out])).toHaveLength(1) // A bite out of the corner: no hole
+    expect(selectionOutline([a, { op: 'subtract', polygon: rect(0.2, 0.2, 0.3, 0.3) }])).toHaveLength(2) // A hole
+  })
+
+  it('is empty without an added shape, or when everything was taken away', () => {
+    expect(selectionOutline([])).toEqual([])
+    expect(selectionOutline([{ op: 'subtract', polygon: rect(0, 0, 1, 1) }])).toEqual([])
+    expect(
+      selectionOutline([
+        { op: 'add', polygon: rect(0.1, 0.1, 0.5, 0.5) },
+        { op: 'subtract', polygon: rect(0, 0, 1, 1) },
+      ]),
+    ).toEqual([])
+  })
+})
+
+describe('selectionFrame', () => {
+  const near = (frame: ReturnType<typeof selectionFrame>, want: number[]) =>
+    [frame!.x, frame!.y, frame!.w, frame!.h].forEach((n, i) => expect(Math.abs(n - want[i])).toBeLessThan(0.004))
+
+  it('is the bounds of what is selected together, upright and not mirrored', () => {
+    const frame = selectionFrame([
+      { op: 'add', polygon: rect(0.1, 0.2, 0.3, 0.4) },
+      { op: 'add', polygon: rect(0.5, 0.5, 0.6, 0.9) },
+    ])
+    near(frame, [0.1, 0.2, 0.5, 0.7])
+    expect([frame!.rotation, frame!.flipped]).toEqual([0, false])
+  })
+
+  it('shrinks when a strip is taken off its edge', () => {
+    near(
+      selectionFrame([
+        { op: 'add', polygon: rect(0.1, 0.2, 0.6, 0.9) },
+        { op: 'subtract', polygon: rect(0.4, 0, 1, 1) },
+      ]),
+      [0.1, 0.2, 0.3, 0.7],
+    )
+  })
+
+  it('is cut to the picture, and is null without a selection or when everything was taken away', () => {
+    near(selectionFrame([{ op: 'add', polygon: rect(-0.2, 0.5, 0.4, 1.3) }]), [0, 0.5, 0.4, 0.5])
     expect(selectionFrame([])).toBeNull()
+    expect(
+      selectionFrame([
+        { op: 'add', polygon: rect(0.1, 0.1, 0.5, 0.5) },
+        { op: 'subtract', polygon: rect(0, 0, 1, 1) },
+      ]),
+    ).toBeNull()
   })
 })
