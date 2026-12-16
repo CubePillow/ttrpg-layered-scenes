@@ -995,7 +995,14 @@ export default function LayersPage() {
                   <Button onClick={redo} disabled={redoCount === 0} title="Redo (Ctrl+Y)">
                     ↷ Redo
                   </Button>
-                  {!arrangeOnly && <Button onClick={splitAgain}>Split again</Button>}
+                  {!arrangeOnly && (
+                    <Button
+                      onClick={splitAgain}
+                      title="Drop these layers and split the picture again, with new object names"
+                    >
+                      Split again
+                    </Button>
+                  )}
                   <Button
                     onClick={() => void exportAs('scene')}
                     disabled={exporting !== null}
@@ -1024,14 +1031,14 @@ export default function LayersPage() {
                   <Chip
                     selected={tool === 'rect'}
                     onClick={() => setTool('rect')}
-                    title="Select a rectangle of the layer"
+                    title="Select a rectangle of the layer. Shift adds to the selection, Ctrl takes away from it"
                   >
                     Rectangle
                   </Chip>
                   <Chip
                     selected={tool === 'lasso'}
                     onClick={() => setTool('lasso')}
-                    title="Select a free shape of the layer"
+                    title="Select a free shape of the layer. Shift adds to the selection, Ctrl takes away from it"
                   >
                     Lasso
                   </Chip>
