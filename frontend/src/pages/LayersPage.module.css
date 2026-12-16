@@ -501,8 +501,11 @@
 .partFrame {
   position: absolute;
   z-index: 4;
-  outline: 2px dashed #f2c14e;
-  outline-offset: 1px;
+  box-sizing: border-box;
+  /* The same black dashes on white as the selection's outline: the selection and its box are one thing */
+  border: 2px solid #fff;
+  outline: 2px dashed #000;
+  outline-offset: -2px;
   cursor: move;
   touch-action: none;
 }

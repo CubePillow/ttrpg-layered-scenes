@@ -37,7 +37,9 @@ const MIN_SIZE = 0.04
 /** The smallest a selected part can be made, as a share of the picture's width */
 const MIN_PART = 0.01
 /** No selection: the layer it was made on is none */
-const NO_SELECTION = { layer: -1, shapes: [] as Shape[] }
+/** What is selected on a layer; `frame` is the box round it once it was turned (until then, the bounds of the shapes) */
+type Selection = { layer: number; shapes: Shape[]; frame?: Frame }
+const NO_SELECTION: Selection = { layer: -1, shapes: [] }
 
 const saveId = () => new URLSearchParams(window.location.search).get('save')
 /** `?act=2` opens an act already drawn, to look at its layers and move them again */
@@ -297,8 +299,9 @@ export default function LayersPage() {
   /** The tool: Move drags layers and the selected part; the other two draw a selection */
   const [tool, setTool] = useState<'move' | 'rect' | 'lasso'>('move')
   /** The selection on the stage (shares of the picture), and the layer it was made on */
-  const [selection, setSelection] = useState(NO_SELECTION)
+  const [selection, setSelection] = useState<Selection>(NO_SELECTION)
   const shapes = selected !== null && selection.layer === selected ? selection.shapes : NO_SELECTION.shapes
+  const turnedFrame = selected !== null && selection.layer === selected ? selection.frame : undefined
   /** The shape being drawn, and how: the tool, whether it adds or subtracts, and the shapes kept from before */
   const [draft, setDraft] = useState<Shape | null>(null)
   const sketch = useRef<{
@@ -439,10 +442,10 @@ export default function LayersPage() {
   }
 
   /** Earlier versions of the layers, each with the selection that was there, newest last, for Undo */
-  const history = useRef<{ layers: StageLayer[]; selection: typeof selection }[]>([])
+  const history = useRef<{ layers: StageLayer[]; selection: Selection }[]>([])
   const [undoCount, setUndoCount] = useState(0)
   /** Steps taken back by Undo, newest last, for Redo */
-  const future = useRef<{ layers: StageLayer[]; selection: typeof selection }[]>([])
+  const future = useRef<{ layers: StageLayer[]; selection: Selection }[]>([])
   const [redoCount, setRedoCount] = useState(0)
 
   /** Remembers the layers as they are now, so the next change can be undone */
@@ -483,7 +486,7 @@ export default function LayersPage() {
   }
 
   /** Shows an earlier or later version of the layers */
-  const show = (version: StageLayer[], kept: typeof selection = NO_SELECTION) => {
+  const show = (version: StageLayer[], kept: Selection = NO_SELECTION) => {
     setLayers(version)
     // Undo and Redo bring back the selection of that step, as they bring back its layers
     setSelection(kept.layer < version.length ? kept : NO_SELECTION)
@@ -587,13 +590,13 @@ export default function LayersPage() {
   useEffect(() => {
     if (!chosen || shapes.length === 0) return
     let current = true
-    previewSelection(chosen.image, chosen, shapes)
+    previewSelection(chosen.image, chosen, shapes, turnedFrame)
       .then((lifted) => current && lifted && setMade({ shapes, layer: chosen, ...lifted }))
       .catch(() => undefined)
     return () => {
       current = false
     }
-  }, [chosen, shapes])
+  }, [chosen, shapes, turnedFrame])
 
   /**
    * Cuts the selection out of the selected layer. `merge` puts it back where `after` says (moved, resized, turned or
@@ -638,8 +641,8 @@ export default function LayersPage() {
       commit(next)
       void keepAct(next)
       if (wanted === 'merge' && change) {
-        // The outline goes with the part
-        setSelection({ layer: index, shapes: shapes.map((s) => followShape(s, change)) })
+        // The outline goes with the part, and the box round it stays turned with it (a flip mirrors the part, not the box)
+        setSelection({ layer: index, shapes: shapes.map((s) => followShape(s, change)), frame: after && { ...after, flipped: false } })
       } else if (wanted === 'split') {
         setSelected(index + 1)
         setEditText('')
@@ -1096,7 +1099,7 @@ export default function LayersPage() {
                     l.hidden ? null : (
                       <Fragment key={l.name + i}>
                         <div
-                          className={`${styles.layer} ${i === 0 ? styles.background : ''} ${selected === i ? styles.selected : ''}`}
+                          className={`${styles.layer} ${i === 0 ? styles.background : ''} ${selected === i && shapes.length === 0 ? styles.selected : ''}`}
                           style={{
                             left: percent(l.x),
                             top: percent(l.y),

@@ -6,6 +6,7 @@
 import {
   apply,
   compose,
+  frameAffine,
   imageAffine,
   invert,
   sourceAffine,
@@ -212,22 +213,26 @@ export function selectionFrame(shapes: Shape[]): Frame | null {
 /**
  * The selected part of a layer's shown picture, for showing it move before anything is cut for real: the layer
  * without it (`rest`), the part as a picture of the selection's box (`part`), and that box, the `frame`, on the stage.
+ * The box is the bounds of the selection until the part is turned; then it stays turned with it (`turned`).
  */
-export async function previewSelection(image: string, layer: Layer, shapes: Shape[]) {
-  const frame = selectionFrame(shapes)
+export async function previewSelection(image: string, layer: Layer, shapes: Shape[], turned?: Frame) {
+  const frame = turned ?? selectionFrame(shapes)
   if (!frame) return null
   const { data, width, height } = await read(image)
   const inImage = shapesInPixels(shapes, imageAffine(layer, width, height))
   const { part, rest } = splitByMask(data, selectionMask(inImage, width, height))
   if (!hasContent(part, width, height)) return null
-  // The part drawn upright into the frame's box, at about the layer's own sharpness
+  // The part drawn into the frame's own box (upright in the box, whatever the box's turn), at about the layer's own sharpness
   const k = width / layer.w
   const cutOut = document.createElement('canvas')
   cutOut.width = Math.max(1, Math.ceil(frame.w * k))
   cutOut.height = Math.max(1, Math.ceil(frame.h * k))
   const context = cutOut.getContext('2d')!
   context.imageSmoothingEnabled = false
-  context.setTransform(...compose([k, 0, 0, k, -frame.x * k, -frame.y * k], imageAffine(layer, width, height)))
+  const toBox = invert(frameAffine({ ...frame, flipped: false }))
+  context.setTransform(
+    ...compose([cutOut.width, 0, 0, cutOut.height, 0, 0], compose(toBox, imageAffine(layer, width, height))),
+  )
   context.drawImage(canvasOf(part, width, height), 0, 0)
   return { frame, rest: canvasOf(rest, width, height).toDataURL(), part: cutOut.toDataURL() }
 }
