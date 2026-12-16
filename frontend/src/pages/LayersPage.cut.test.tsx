@@ -241,6 +241,45 @@ describe('selecting', () => {
   })
 })
 
+describe('picking a layer', () => {
+  const layerOnStage = (name: string) => screen.getByAltText(name).parentElement as HTMLElement
+  const pickedName = () => screen.queryByText(/Repaint the/)?.textContent
+
+  it('happens in the list only: a click on the picture neither picks a layer nor changes the picked one', async () => {
+    render(<LayersPage />)
+    await screen.findByRole('button', { name: 'cottage' })
+    expect(pickedName()).toBeUndefined()
+    drag(layerOnStage('fox'), [10, 10], [10, 10]) // A click on a layer, with nothing picked
+    expect(pickedName()).toBeUndefined()
+    fireEvent.click(button('cottage')) // In the list
+    expect(pickedName()).toMatch(/cottage/)
+    drag(layerOnStage('fox'), [10, 10], [10, 10]) // A click on another layer
+    drag(screen.getByTestId('selection').parentElement!, [90, 90], [90, 90]) // Or on the empty picture
+    expect(pickedName()).toMatch(/cottage/)
+  })
+
+  it('still lets the picked layer be dragged, and not any other', async () => {
+    render(<LayersPage />)
+    await screen.findByRole('button', { name: 'cottage' })
+    fireEvent.click(button('cottage'))
+    const left = (name: string) => layerOnStage(name).style.left
+    const [cottage, fox] = [left('cottage'), left('fox')]
+    drag(layerOnStage('fox'), [10, 10], [30, 10])
+    expect(left('fox')).toBe(fox)
+    drag(layerOnStage('cottage'), [10, 10], [30, 10])
+    expect(left('cottage')).not.toBe(cottage)
+  })
+
+  it('clears the selection with a click elsewhere in the picture, but keeps the layer picked', async () => {
+    await selectOnCottage()
+    expect(outlines()).toBe(1)
+    fireEvent.click(button('Move'))
+    drag(layerOnStage('fox'), [90, 90], [90, 90]) // A click on the picture, outside the selection's box
+    expect(outlines()).toBe(0)
+    expect(pickedName()).toMatch(/cottage/)
+  })
+})
+
 describe('cutting', () => {
   it('cuts the selection to a new layer above its layer, and Undo and Redo take it back and forth', async () => {
     await selectOnCottage()

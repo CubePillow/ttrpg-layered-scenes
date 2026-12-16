@@ -868,11 +868,11 @@ export default function LayersPage() {
   }
 
   const startDrag = (event: ReactPointerEvent, index: number, mode: 'move' | 'resize' | 'rotate') => {
-    if (index === 0 || working) return // The background stays where it is
+    // A layer is picked in the list at the side only: the stage moves the picked layer and ignores a click on any
+    // other (that click just reaches the stage, which deselects). The background stays where it is.
+    if (index === 0 || working || index !== selected || shapes.length > 0) return
     event.preventDefault()
     event.stopPropagation()
-    setSelection(NO_SELECTION)
-    setSelected(index)
     ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
     remember()
     drag.current = { index, mode, px: event.clientX, py: event.clientY, box: layers[index] }
@@ -1093,10 +1093,7 @@ export default function LayersPage() {
                   className={styles.stage}
                   tabIndex={0}
                   aria-label="The scene: drag a layer to move it, drag its corner to resize it, drag the round handle above it to rotate it, click the flip button beside it to flip it, arrow keys nudge it"
-                  onPointerDown={() => {
-                    setSelection(NO_SELECTION)
-                    setSelected(null)
-                  }}
+                  onPointerDown={() => setSelection(NO_SELECTION)} // Clicking the picture never picks or drops a layer
                   onKeyDown={nudge}
                 >
                   {layers.map((l, i) =>

@@ -154,10 +154,14 @@
 
 .layer {
   position: absolute;
+}
+
+/* Only the layer picked in the list can be dragged on the stage */
+.selected {
   cursor: grab;
 }
 
-.layer:active {
+.selected:active {
   cursor: grabbing;
 }
 
