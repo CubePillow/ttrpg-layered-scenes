@@ -438,16 +438,16 @@ export default function LayersPage() {
     setSplitting(false)
   }
 
-  /** Earlier versions of the layers, newest last, for Undo */
-  const history = useRef<StageLayer[][]>([])
+  /** Earlier versions of the layers, each with the selection that was there, newest last, for Undo */
+  const history = useRef<{ layers: StageLayer[]; selection: typeof selection }[]>([])
   const [undoCount, setUndoCount] = useState(0)
   /** Steps taken back by Undo, newest last, for Redo */
-  const future = useRef<StageLayer[][]>([])
+  const future = useRef<{ layers: StageLayer[]; selection: typeof selection }[]>([])
   const [redoCount, setRedoCount] = useState(0)
 
   /** Remembers the layers as they are now, so the next change can be undone */
   const remember = () => {
-    history.current = [...history.current.slice(-49), layers]
+    history.current = [...history.current.slice(-49), { layers, selection }]
     setUndoCount(history.current.length)
     // A new change ends the steps Redo could bring back
     future.current = []
@@ -483,10 +483,12 @@ export default function LayersPage() {
   }
 
   /** Shows an earlier or later version of the layers */
-  const show = (version: StageLayer[]) => {
+  const show = (version: StageLayer[], kept: typeof selection = NO_SELECTION) => {
     setLayers(version)
-    setSelection(NO_SELECTION)
-    const still = selected !== null && selected < version.length ? selected : null
+    // Undo and Redo bring back the selection of that step, as they bring back its layers
+    setSelection(kept.layer < version.length ? kept : NO_SELECTION)
+    const was = kept.shapes.length > 0 && kept.layer < version.length ? kept.layer : selected
+    const still = was !== null && was < version.length ? was : null
     setSelected(still)
     // The repaint box shows the instruction of the version now shown
     setEditText(still === null ? '' : (version[still].edits?.at(-1) ?? ''))
@@ -508,20 +510,20 @@ export default function LayersPage() {
     const last = history.current.at(-1)
     if (!last) return
     history.current = history.current.slice(0, -1)
-    future.current = [...future.current, layers]
+    future.current = [...future.current, { layers, selection }]
     setUndoCount(history.current.length)
     setRedoCount(future.current.length)
-    show(last)
+    show(last.layers, last.selection)
   }
 
   const redo = () => {
     const next = future.current.at(-1)
     if (!next) return
     future.current = future.current.slice(0, -1)
-    history.current = [...history.current, layers]
+    history.current = [...history.current, { layers, selection }]
     setUndoCount(history.current.length)
     setRedoCount(future.current.length)
-    show(next)
+    show(next.layers, next.selection)
   }
 
   /**

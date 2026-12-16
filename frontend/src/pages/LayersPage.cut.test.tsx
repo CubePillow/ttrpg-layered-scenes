@@ -225,6 +225,7 @@ describe('cutting', () => {
 
     fireEvent.click(button(/Undo/))
     await waitFor(() => expect(names()).toEqual(['Background', 'cottage', 'fox']))
+    expect(outlines()).toBe(2) // The selection that was cut is back
     await waitFor(() => expect(savedLayers()).toHaveLength(3))
     expect(JSON.stringify(saves.s1.play!.story)).not.toContain('Selection 1')
     fireEvent.click(button(/Redo/))
@@ -289,9 +290,14 @@ describe('the selected part', () => {
     await waitFor(() => expect(pixelized).toHaveLength(before + 1))
     // The outline went along, and the part is one step for Undo
     await waitFor(() => expect(outline().querySelector('polygon')!.getAttribute('points')).toMatch(/^0\.2,0\.1 /))
+    // Undo keeps the selection, where it was before the move
     fireEvent.click(button(/Undo/))
-    await waitFor(() => expect(outlines()).toBe(0))
+    await waitFor(() =>
+      expect(outline().querySelector('polygon')!.getAttribute('points')).toBe('0.1,0.1 0.5,0.1 0.5,0.5 0.1,0.5'),
+    )
     expect(names()).toEqual(['Background', 'cottage', 'fox'])
+    fireEvent.click(button(/Redo/)) // And Redo the selection that went with the move
+    await waitFor(() => expect(outline().querySelector('polygon')!.getAttribute('points')).toMatch(/^0\.2,0\.1 /))
   })
 
   it('does nothing for a click on the frame', async () => {
