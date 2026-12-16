@@ -246,6 +246,38 @@ describe('selecting', () => {
   })
 })
 
+describe('the layer arrows', () => {
+  const stacking = () => [...screen.getByLabelText('The scene').querySelectorAll('img')].map((img) => img.alt)
+
+  it('move a layer the way they point: up the list is further back, down the list further to the front', async () => {
+    render(<LayersPage />)
+    await screen.findByRole('button', { name: 'cottage' })
+    expect(names()).toEqual(['Background', 'cottage', 'fox'])
+    expect(stacking()).toEqual(['Background', 'cottage', 'fox']) // The list starts with the back
+    // In each row the up arrow comes first and is the one that moves the layer up the list (toward the back)
+    const arrows = button('Move fox to the back').parentElement!.querySelectorAll('button[aria-label^="Move"]')
+    expect([...arrows].map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Move fox to the back',
+      'Move fox to the front',
+    ])
+
+    fireEvent.click(button('Move fox to the back')) // The up arrow
+    expect(names()).toEqual(['Background', 'fox', 'cottage'])
+    expect(stacking()).toEqual(['Background', 'fox', 'cottage']) // The picture follows the list
+
+    fireEvent.click(button('Move fox to the front')) // The down arrow
+    expect(names()).toEqual(['Background', 'cottage', 'fox'])
+    expect(stacking()).toEqual(['Background', 'cottage', 'fox'])
+  })
+
+  it('cannot go past the ends of the list', async () => {
+    render(<LayersPage />)
+    await screen.findByRole('button', { name: 'cottage' })
+    expect(button('Move cottage to the back')).toHaveProperty('disabled', true) // Top of the movable layers
+    expect(button('Move fox to the front')).toHaveProperty('disabled', true) // Bottom of the list
+  })
+})
+
 describe('picking a layer', () => {
   const layerOnStage = (name: string) => screen.getByAltText(name).parentElement as HTMLElement
   const pickedName = () => screen.queryByText(/Repaint the/)?.textContent
