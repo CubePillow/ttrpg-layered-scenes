@@ -457,3 +457,63 @@
   color: var(--accent-hot);
 }
 
+/* The selection tools: the tool buttons, then what can be done with the selected part */
+.toolRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Over the stage: the outline of the selection, and where the rectangle or lasso is drawn */
+.outline {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 5;
+  touch-action: none;
+}
+
+.outlineLight,
+.outlineDark {
+  fill: rgba(242, 193, 78, 0.12);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.outlineLight {
+  stroke: #fff;
+}
+
+.outlineDark {
+  fill: none;
+  stroke: #000;
+  stroke-dasharray: 6 5;
+}
+
+/* The selected part, drawn in front of its layer while it is dragged: it is not a layer */
+.lifted {
+  pointer-events: none;
+}
+
+/* Around the selected pixels: drag it to move them, with the same corner, round handle and flip button as a layer */
+.partFrame {
+  position: absolute;
+  z-index: 4;
+  outline: 2px dashed #f2c14e;
+  outline-offset: 1px;
+  cursor: move;
+  touch-action: none;
+}
+
+/* A layer's name, typed over after a double click */
+.nameInput {
+  min-width: 0;
+  width: 100%;
+  padding: 2px 4px;
+  border: 2px solid var(--accent);
+  background: #120e1c;
+  color: var(--text);
+  font: inherit;
+}

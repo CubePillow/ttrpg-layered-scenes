@@ -36,6 +36,8 @@ export type LayerSave = {
   hidden: boolean
   /** The repaint instructions this layer went through, oldest first */
   edits?: string[]
+  /** What was cut from this layer or out of another to make it ("part removed", "cut out of fox"), which the act's text and prompt mention */
+  cuts?: string[]
   /** On the background only: the layers deleted from this act, which the act's text and prompt mention as removed */
   removed?: string[]
 }
