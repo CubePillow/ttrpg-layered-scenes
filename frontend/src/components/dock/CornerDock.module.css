@@ -1,4 +1,4 @@
-/* One box in the bottom right corner; its tabs slide sideways */
+/* Kaggle's status in the bottom right corner, on pages without the side panel; folds down to one bar */
 .dock {
   position: fixed;
   z-index: 20;
@@ -11,100 +11,37 @@
 }
 
 .view {
-  overflow: hidden;
-  touch-action: pan-y;
-  user-select: none;
+  max-height: min(72svh, 580px);
+  overflow-y: auto;
   border-bottom: 2px solid var(--border);
 }
 
-.track {
-  display: flex;
-  align-items: flex-start;
-  width: 200%;
-  transition: transform 0.28s ease;
+.view[hidden] {
+  display: none;
 }
 
-.slide {
-  flex: 0 0 50%;
-  min-width: 0;
-  max-height: min(72svh, 580px);
-  overflow-y: auto;
-}
-
-/* The hidden tab takes no height, so the box is as tall as the shown one */
-.slide[aria-hidden='true'] {
-  max-height: 0;
-}
-
-/* The windows inside lose their own frame: the dock is the frame */
-.slide > * > aside,
-.slide > aside {
+/* The window inside loses its own frame: the box is the frame */
+.view > aside {
   box-shadow: none;
 }
 
-.tabs {
-  display: flex;
-  align-items: stretch;
-}
-
 .tab {
-  position: relative;
   display: flex;
-  flex: 1;
   align-items: center;
   gap: 6px;
-  min-width: 0;
   padding: 6px 9px;
   border: 0;
-  border-top: 3px solid transparent;
   background: transparent;
-  color: var(--text-dim);
+  color: var(--text);
   font: inherit;
   font-size: 12px;
   text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
-}
-
-.tab[aria-selected='true'] {
-  border-top-color: var(--accent);
-  color: var(--text);
-}
-
-.tab:first-child:not(:last-of-type) {
-  flex: 2;
-}
-
-.tab + .tab {
-  border-left: 2px solid var(--border);
-}
-
-.attention {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  margin-left: auto;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: blink 1.2s ease-in-out infinite;
 }
 
 .fold {
-  display: grid;
-  place-items: center;
-  padding: 0 10px;
-  border: 0;
-  border-left: 2px solid var(--border);
-  background: transparent;
+  margin-left: auto;
   color: var(--text-dim);
-  font: inherit;
-  cursor: pointer;
-}
-
-.fold:hover {
-  color: var(--text);
 }
 
 .dot {
@@ -130,14 +67,6 @@
   background: #d9534f;
 }
 
-@keyframes blink {
-  50% {
-    opacity: 0.3;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .track {
-    transition: none;
-  }
+.percent {
+  color: var(--accent);
 }

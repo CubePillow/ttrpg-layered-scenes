@@ -1,14 +1,14 @@
 import { createContext, useContext } from 'react'
 
-/** What a page puts into the Heroes tab, and what the tab says */
-export type HeroTab = {
-  slot: HTMLElement | null
-  show: (status: string, attention: boolean) => void
-  hide: () => void
-  /** Opens the box on the Heroes tab (a look is being drawn that the players asked for) */
-  reveal: () => void
+/** Where Kaggle's status is shown, and how it stands */
+export type KaggleHost = {
+  /** A side panel offers a place for Kaggle's status (null: give it back to the corner box) */
+  host: (slot: HTMLElement | null) => void
+  stage: string
+  title: string
+  /** How far connecting is, in percent; null when not connecting */
+  progress: number | null
 }
-export const HeroTabContext = createContext<HeroTab | null>(null)
+export const KaggleHostContext = createContext<KaggleHost | null>(null)
 
-/** In the dock a window leaves out its own fold bar: the tab does that */
-export const useInDock = () => useContext(HeroTabContext) !== null
+export const useKaggleHost = () => useContext(KaggleHostContext)

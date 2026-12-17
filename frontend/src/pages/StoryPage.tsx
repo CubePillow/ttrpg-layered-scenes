@@ -106,15 +106,19 @@ export default function StoryPage() {
     wake()
   }
 
-  /** A spoken phrase goes in where the cursor is, from whoever is writing. */
-  const dictation = useDictation((phrase) => {
-    if (!phrase) return
+  /** Words go in where the cursor is (a spoken phrase, an asset's name), with a space before them if needed */
+  const insert = (phrase: string) => {
     const text = storyText(pieces)
     const at = field.current?.selectionEnd ?? text.length
     const spaced = at > 0 && !/\s/.test(text[at - 1]) && /^\w/.test(phrase) ? ` ${phrase}` : phrase
     type(text.slice(0, at) + spaced + text.slice(at))
     setCaret(at + spaced.length) // The field may not have focus while speaking, so move the drawn cursor too
     requestAnimationFrame(() => field.current?.setSelectionRange(at + spaced.length, at + spaced.length))
+  }
+
+  /** A spoken phrase goes in where the cursor is, from whoever is writing. */
+  const dictation = useDictation((phrase) => {
+    if (phrase) insert(phrase)
   })
 
   if (missing) {
@@ -352,7 +356,17 @@ export default function StoryPage() {
           Draw this scene
         </Button>
       </div>
-      {saveId() && <HeroLooks saveId={saveId()!} save={save} onChange={setSave} />}
+      {saveId() && (
+        <HeroLooks
+          saveId={saveId()!}
+          save={save}
+          onChange={setSave}
+          actText={storyText(pieces)}
+          useHint="Drag into the text, or click to write it in."
+          onUse={(asset) => insert(asset.kind === 'prop' ? `the ${asset.name}` : asset.name)}
+          textOf={(asset) => (asset.kind === 'prop' ? `the ${asset.name}` : asset.name)}
+        />
+      )}
     </Frame>
   )
 }

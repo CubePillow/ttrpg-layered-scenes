@@ -12,6 +12,8 @@ import { useTakingLong } from '../data/useTakingLong'
 import AiSummary from '../components/draw/AiSummary'
 import { editStory, splitStory, storyText } from '../data/story'
 import HeroLooks from '../components/heroes/HeroLooks'
+import { heroClass } from '../data/heroes'
+import { assetPieces, forText, library, NO_PEOPLE, withoutAssets, type Asset } from '../data/assets'
 import styles from './DrawPage.module.css'
 
 const CANDIDATES = 3
@@ -61,12 +63,23 @@ export default function DrawPage() {
       ]) ?? []
   const summary = save ? promptOfAct(save) : null
   /** The prompt the painter gets; null while the AI summary is chosen but not made yet */
+  /**
+   * Assets the act names (a hero, a kept cat) are not drawn again: the scene is drawn without them and they are put
+   * in from the assets on the layers page, as they look there. A player can click one to have it drawn anyway.
+   */
+  const [drawAnyway, setDrawAnyway] = useState<string[]>([])
+  const named = forText(library(save), actText)
+    .filter((a) => a.mentioned)
+    .map((a) => a.asset)
+  const leftOut = named.filter((a) => !drawAnyway.includes(a.id))
+  const painted = (text: string) => withoutAssets(text, leftOut)
+  const paintExtras = leftOut.some((a) => a.kind === 'hero') ? [...extras, NO_PEOPLE] : extras
   const prompt =
     source === 'ai'
       ? summary?.text.trim()
-        ? promptFromSummary(summary.text, extras)
+        ? promptFromSummary(painted(summary.text), paintExtras)
         : null
-      : promptFor(actText, extras)
+      : promptFor(painted(actText), paintExtras)
 
   /** The newest save, with every change in it, and the timer that keeps it on the backend */
   const latest = useRef<Save | null>(null)
@@ -127,6 +140,20 @@ export default function DrawPage() {
       const made = promptOfAct(current)
       return made ? withSummary(current, { ...made, selected: next === 'ai' }) : current
     }, 0)
+  }
+
+  /** Adds an asset to what the painter reads: the edited summary, or the act's text */
+  const addToPrompt = (asset: Asset) => {
+    if (drawing) return
+    const words = promptWords(asset)
+    // With no summary made yet, the words go into the act's text, which the summary is made from
+    if (source === 'ai' && summary) {
+      const now = summary?.text.trim() ?? ''
+      editSummary(now ? `${now.replace(/[.,;\s]+$/, '')}, ${words}` : words)
+    } else {
+      const now = actText.trimEnd()
+      changeText(now ? `${now} ${words.charAt(0).toUpperCase()}${words.slice(1)}.` : `${words}.`)
+    }
   }
 
   /** Asks the AI for a summary of the act as it is now, one request at a time */
@@ -284,6 +311,55 @@ export default function DrawPage() {
                   </>
                 )}
                 {extras.length > 0 && <p className={styles.small}>Repaints, added at the end: {extras.join(', ')}</p>}
+                {leftOut.length > 0 && (source === 'text' || summary?.text.trim()) && (
+                  <p className={styles.reads} aria-label="What the painter reads">
+                    <span className={styles.small}>Painter reads: </span>
+                    {assetPieces(source === 'ai' ? (summary?.text ?? '') : actText, leftOut).map((p, i) =>
+                      p.out ? (
+                        <s key={i} className={styles.gone} title="Not drawn: added from the assets">
+                          {p.text}
+                        </s>
+                      ) : (
+                        <span key={i}>{p.text}</span>
+                      ),
+                    )}
+                  </p>
+                )}
+                {named.length > 0 && (
+                  <div className={styles.leftOut}>
+                    <span className={styles.small}>From assets:</span>
+                    {named.map((a) => {
+                      const use = !drawAnyway.includes(a.id)
+                      const pick = (next: boolean) =>
+                        setDrawAnyway((now) => (next ? now.filter((id) => id !== a.id) : [...now, a.id]))
+                      return (
+                        <span key={a.id} className={styles.choice} role="radiogroup" aria-label={a.name}>
+                          <strong>{a.name}</strong>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={use}
+                            disabled={drawing}
+                            title="Not drawn here: added from the assets on the layers page"
+                            onClick={() => pick(true)}
+                          >
+                            Use asset
+                          </button>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={!use}
+                            disabled={drawing}
+                            title="Drawn new, as part of this scene"
+                            onClick={() => pick(false)}
+                          >
+                            Draw new
+                          </button>
+                        </span>
+                      )
+                    })}
+                  </div>
+                )}
                 {prompt && (
                   <div className={styles.promptFoot}>
                     <span className={words > PROMPT_WORDS ? styles.tooLong : undefined}>
@@ -354,8 +430,22 @@ export default function DrawPage() {
           )}
         </Panel>
         {/* Hero looks keep drawing here too, so a page change after the style step does not stop them */}
-        {saveId() && save && <HeroLooks saveId={saveId()!} save={save} onChange={setSave} />}
+        {saveId() && save && (
+          <HeroLooks
+            saveId={saveId()!}
+            save={save}
+            onChange={setSave}
+            actText={actText}
+            useHint="Drag into the prompt, or click to add it."
+            onUse={addToPrompt}
+            textOf={promptWords}
+          />
+        )}
       </main>
     </div>
   )
 }
+
+/** How the painter is told about an asset: a hero with their class, so the look comes close to theirs */
+const promptWords = (asset: Asset) =>
+  asset.hero ? `${asset.name} the ${heroClass(asset.hero).name.toLowerCase()}` : `a ${asset.name}`

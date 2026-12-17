@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { forText, library, textWords, withoutProp, withProp } from './assets'
+import { forText, library, textWords, withoutProp, withProp, withoutAssets, assetPieces, type Asset } from './assets'
 import type { Save } from './saves'
 
 const save = (play: Save['play']): Save => ({
@@ -88,5 +88,40 @@ describe('keeping props', () => {
 
   it('removes a prop', () => {
     expect(withoutProp({ assets: [{ id: 'a1', name: 'cat', pictureId: 'p' }] }, 'a1').assets).toEqual([])
+  })
+})
+
+describe('withoutAssets', () => {
+  const felando = {
+    id: 'hero:f',
+    kind: 'hero',
+    name: 'Felando',
+    pictureId: 'p',
+    words: ['felando', 'wizard'],
+  } satisfies Asset
+  const cat = { id: 'prop:c', kind: 'prop', name: 'cat', pictureId: 'q', words: ['cat'] } satisfies Asset
+
+  it('leaves a hero out, so only the rest is drawn', () => {
+    expect(withoutAssets('Felando sits under a tree.', [felando])).toBe('sits under a tree.')
+  })
+
+  it('takes "the", plurals and "\'s" with the name, and tidies what is left', () => {
+    expect(withoutAssets("A big tree. The cats sleep, Felando's staff glows.", [cat, felando])).toBe(
+      'A big tree. sleep, staff glows.',
+    )
+    expect(withoutAssets('The wizard and the cat rest by the river.', [cat, felando])).toBe('rest by the river.')
+  })
+
+  it('marks the names, so a page can grey them', () => {
+    expect(assetPieces('Felando sits by the cat.', [cat, felando])).toEqual([
+      { text: 'Felando', out: true },
+      { text: ' sits by ', out: false },
+      { text: 'the cat', out: true },
+      { text: '.', out: false },
+    ])
+  })
+
+  it('keeps words that only start like a name', () => {
+    expect(withoutAssets('A category of trees.', [cat])).toBe('A category of trees.')
   })
 })

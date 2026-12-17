@@ -88,3 +88,50 @@ export function withoutProp(play: PlaySave | null, id: string): PlaySave {
   const current = play ?? {}
   return { ...current, assets: (current.assets ?? []).filter((a) => a.id !== id) }
 }
+
+const escaped = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * The text without the assets it names, so the scene is drawn without them: "Felando sits under a tree" becomes
+ * "sits under a tree", and Felando is put in from the assets afterwards, as he looks there. Plurals, "the"/"a" and
+ * "'s" go with the name; the commas and spaces left behind are tidied.
+ */
+const nameIn = (word: string) => new RegExp(`\\b(?:(?:the|a|an)\\s+)?${escaped(word)}(?:'s|es|s)?\\b`, 'gi')
+
+/**
+ * The text in pieces, the names of `assets` marked `out`, so a page can show which words the painter will not read
+ * (greyed). Joined back, the pieces are the text.
+ */
+export function assetPieces(text: string, assets: Asset[]): { text: string; out: boolean }[] {
+  const marks: [number, number][] = []
+  for (const asset of assets)
+    for (const word of asset.words)
+      for (const m of text.matchAll(nameIn(word))) marks.push([m.index, m.index + m[0].length])
+  marks.sort((a, b) => a[0] - b[0])
+  const pieces: { text: string; out: boolean }[] = []
+  let at = 0
+  for (const [from, to] of marks) {
+    if (from < at) continue
+    if (from > at) pieces.push({ text: text.slice(at, from), out: false })
+    pieces.push({ text: text.slice(from, to), out: true })
+    at = to
+  }
+  if (at < text.length) pieces.push({ text: text.slice(at), out: false })
+  return pieces
+}
+
+export function withoutAssets(text: string, assets: Asset[]): string {
+  let out = text
+  for (const asset of assets) for (const word of asset.words) out = out.replace(nameIn(word), '')
+  return out
+    .replace(/\b(?:and|with)\s+(?=and\b|with\b|[,.;!?]|$)/gi, '')
+    .replace(/\s+([,.;!?])/g, '$1')
+    .replace(/([,;])(?=\s*[,.;!?])/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/(^|[.!?]\s*)[,;]\s*/g, '$1')
+    .replace(/(^\s*|[.!?]\s+)(?:and|with)\s+/gi, '$1')
+    .trim()
+}
+
+/** Words the painter gets when heroes are left out, so it does not draw other people in their place */
+export const NO_PEOPLE = 'no people'

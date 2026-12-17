@@ -351,3 +351,46 @@
   cursor: default;
   opacity: 0.6;
 }
+
+/* Assets the act names, left out of the drawing; click one to have it drawn after all */
+.leftOut {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  font-size: 0.75rem;
+  color: #3b2a14;
+}
+
+.choice strong {
+  margin-right: 6px;
+}
+
+.choice button {
+  padding: 2px 8px;
+  border: 2px solid #6b4a24;
+  background: transparent;
+  color: #6b4a24;
+  font: inherit;
+  cursor: pointer;
+}
+
+.choice button + button {
+  border-left: 0;
+}
+
+.choice button[aria-checked='true'] {
+  background: #6b4a24;
+  color: #f6e7c8;
+}
+
+.choice button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}

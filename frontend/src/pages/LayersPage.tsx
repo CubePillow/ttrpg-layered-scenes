@@ -10,9 +10,8 @@ import { actStart, loadSave, storeSave, type ActSave, type Save } from '../data/
 import { editStory, splitStory, storyText, type StoryPiece } from '../data/story'
 import { exportLayersZip, exportScenePng, fileSafe, pictureSize } from '../data/exportScene'
 import { keptImage, rubAt, shownImage, startRubbing, type Rubbing } from '../data/eraser'
-import { forText, library, withoutProp, withProp, type Asset } from '../data/assets'
-import AssetLibrary from '../components/assets/AssetLibrary'
-import HeroLooks, { type HeroLooksHandle } from '../components/heroes/HeroLooks'
+import { library, withProp, type Asset } from '../data/assets'
+import HeroLooks from '../components/heroes/HeroLooks'
 import styles from './LayersPage.module.css'
 
 /**
@@ -452,8 +451,6 @@ export default function LayersPage() {
    * or where it was dropped. Like a repaint, every layer is made ready again so a pixel story keeps one palette.
    */
   const [adding, setAdding] = useState<string | null>(null)
-  /** The Heroes tab, which draws new looks when a hero's ↻ is pressed */
-  const heroLooks = useRef<HeroLooksHandle>(null)
   const addAsset = async (asset: Asset, at?: { x: number; y: number }) => {
     if (adding) return
     setAdding(asset.id)
@@ -490,7 +487,6 @@ export default function LayersPage() {
     const text = storyText(save.play?.story ?? [])
     return act ? text.slice(act.from, act.to) : text.slice(actStart(save.play, number))
   })()
-  const assets = forText(library(save), actText)
 
   /** Keeps the selected layer in the asset library, to put into later scenes */
   const [keeping, setKeeping] = useState(false)
@@ -506,22 +502,11 @@ export default function LayersPage() {
       const next: Save = { ...save, play: withProp(save.play, l.name, pictureId, crypto.randomUUID()) }
       await storeSave(id, next)
       setSave(next)
-      setNotice(`Kept ${l.name} in the assets: drag it into any scene.`)
+      setNotice(`Kept ${l.name} in the assets (on the left): use it in any act.`)
     } catch (failure) {
       setError((failure as Error).message)
     }
     setKeeping(false)
-  }
-
-  const forgetAsset = async (asset: Asset) => {
-    if (!id || !save || asset.kind !== 'prop') return
-    const next: Save = { ...save, play: withoutProp(save.play, asset.id.slice('prop:'.length)) }
-    try {
-      await storeSave(id, next)
-      setSave(next)
-    } catch (failure) {
-      setError((failure as Error).message)
-    }
   }
 
   /** Deletes an object layer; the background always stays */
@@ -1038,21 +1023,6 @@ export default function LayersPage() {
                   {!arrangeOnly && (
                     <details className={styles.pane} open>
                       <summary className={styles.panelHead}>
-                        Assets <span className={styles.panelNote}>drag into the scene</span>
-                      </summary>
-                      <AssetLibrary
-                        assets={assets}
-                        party={save?.setup.party ?? []}
-                        adding={adding}
-                        onAdd={(asset) => void addAsset(asset)}
-                        onForget={(asset) => void forgetAsset(asset)}
-                        onRedraw={(hero) => heroLooks.current?.redraw(hero.id)}
-                      />
-                    </details>
-                  )}
-                  {!arrangeOnly && (
-                    <details className={styles.pane} open>
-                      <summary className={styles.panelHead}>
                         Selected layer{' '}
                         <span className={styles.panelNote}>
                           {selected !== null && layers[selected] ? layers[selected].name : 'no layer selected'}
@@ -1100,7 +1070,7 @@ export default function LayersPage() {
                           disabled={keeping}
                           title="Keep this layer, to drag it into later scenes"
                         >
-                          {keeping ? 'Keeping…' : `★ Keep ${layers[selected].name} in assets`}
+                          {keeping ? 'Keeping…' : '★ Keep'}
                         </Button>
                       )}
                     </details>
@@ -1133,7 +1103,17 @@ export default function LayersPage() {
             </p>
           )}
         </Panel>
-        {saveId() && save && <HeroLooks ref={heroLooks} saveId={saveId()!} save={save} onChange={setSave} />}
+        {saveId() && save && (
+          <HeroLooks
+            saveId={saveId()!}
+            save={save}
+            onChange={setSave}
+            actText={layers.length > 0 && !arrangeOnly ? actText : undefined}
+            useHint={layers.length > 0 && !arrangeOnly ? 'Drag into the scene, or click to add it.' : undefined}
+            onUse={layers.length > 0 && !arrangeOnly ? (asset) => void addAsset(asset) : undefined}
+            adding={adding}
+          />
+        )}
       </main>
     </div>
   )

@@ -392,6 +392,9 @@
 }
 
 .toolbar .tools {
+  /* Wraps when the asset panel leaves less room */
+  flex: 0 1 auto;
+  min-width: 0;
   flex-wrap: wrap;
   font-size: inherit;
   gap: 0.5rem;
@@ -613,14 +616,19 @@
   gap: 8px;
 }
 
-/* The canvas sits in a dark workspace and is as big as the space allows */
+/* The canvas stays square, as big as the space between the tools and the panels allows */
+.workspace .editor {
+  container-type: size;
+}
+
 .workspace .stage {
+  --side: min(100cqw - 64px - 300px - 16px, 100cqh);
   align-self: center;
   justify-self: center;
-  height: min(100%, 100cqw);
-  max-height: 100%;
-  max-width: 100%;
-  width: auto;
+  width: var(--side);
+  height: var(--side);
+  max-width: none;
+  max-height: none;
 }
 
 .workspace .editor > .stage {
