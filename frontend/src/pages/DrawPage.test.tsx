@@ -40,6 +40,7 @@ const SUMMARY = {
 let saves: Record<string, Save>
 let summaryCalls: unknown[]
 let painted: string[]
+let seeds: number[]
 let answer: () => Promise<Response>
 
 const json = (body: unknown, status = 200) =>
@@ -56,6 +57,7 @@ beforeEach(() => {
   }
   summaryCalls = []
   painted = []
+  seeds = []
   answer = () => json(SUMMARY)
   HTMLCanvasElement.prototype.getContext = (() => null) as never
   vi.stubGlobal(
@@ -66,7 +68,9 @@ beforeEach(() => {
         return answer()
       }
       if (url === '/api/images/generate') {
-        painted.push(JSON.parse(String(init?.body)).prompt)
+        const body = JSON.parse(String(init?.body))
+        painted.push(body.prompt)
+        seeds.push(body.seed)
         return json({ image: 'data:image/png;base64,AAAA' })
       }
       const id = decodeURIComponent(url.split('/').pop()!)
@@ -109,7 +113,7 @@ describe('summarizing', () => {
 
     const summarize = await screen.findByRole('button', { name: /Summarize with AI/ })
     expect(radio(/AI summary/).getAttribute('aria-checked')).toBe('true')
-    expect(button(/Draw 3 versions/)).toHaveProperty('disabled', true) // Nothing to draw from yet
+    expect(button(/Draw 3 variants/)).toHaveProperty('disabled', true) // Nothing to draw from yet
 
     fireEvent.click(summarize)
     fireEvent.click(summarize)
@@ -126,7 +130,7 @@ describe('summarizing', () => {
 
     await act(async () => finish())
     expect(summaryField().value).toBe(SUMMARY.prompt)
-    expect(button(/Draw 3 versions/)).toHaveProperty('disabled', false)
+    expect(button(/Draw 3 variants/)).toHaveProperty('disabled', false)
     await waitFor(() => expect(stored()).toMatchObject({ act: 1, text: SUMMARY.prompt, selected: true, source: story }))
   })
 
@@ -150,7 +154,7 @@ describe('summarizing', () => {
     expect(button(/Summarize with AI/)).toHaveProperty('disabled', false)
 
     fireEvent.click(radio(/Act I's text/))
-    fireEvent.click(button(/Draw 3 versions/))
+    fireEvent.click(button(/Draw 3 variants/))
     await waitFor(() => expect(painted).toHaveLength(3))
     expect(painted[0]).toContain('A red dragon circles the tower.')
   })
@@ -208,7 +212,7 @@ describe('choosing what the painter reads', () => {
   it('draws from the edited AI summary, not from the raw story', async () => {
     saves.s1.play!.scenePrompt = made({ text: 'A blue dragon over our tower.', conflicts: [] })
     render(<DrawPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Draw 3 versions/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Draw 3 variants/ }))
     await waitFor(() => expect(painted).toHaveLength(3))
     expect(painted[0]).toBe(after('A blue dragon over our tower.'))
   })
@@ -224,7 +228,7 @@ describe('choosing what the painter reads', () => {
       target: { value: 'A red dragon circles the tower. The dragon is blue, and it is night. Lightning strikes.' },
     })
     await waitFor(() => expect(stored().selected).toBe(false))
-    fireEvent.click(button(/Draw 3 versions/))
+    fireEvent.click(button(/Draw 3 variants/))
     await waitFor(() => expect(painted).toHaveLength(3))
     expect(painted[0]).toContain('Lightning strikes.')
 
@@ -244,5 +248,84 @@ describe('choosing what the painter reads', () => {
     saves.s1.play!.scenePrompt = { ...made({ text: 'Confirmed long ago.', conflicts: [] }), selected: undefined, confirmed: true } as unknown as ScenePrompt
     render(<DrawPage />)
     expect(((await screen.findByLabelText(/The AI's summary/)) as HTMLTextAreaElement).value).toBe('Confirmed long ago.')
+  })
+})
+
+describe('specifying the number of variants', () => {
+  const switchOn = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: /Table settings/ }))
+    fireEvent.click(screen.getByRole('switch', { name: /Choose how many pictures to draw/ }))
+  }
+  const draw = (name: RegExp) => fireEvent.click(button(name))
+
+  beforeEach(() => {
+    saves.s1.play!.scenePrompt = made({ conflicts: [] })
+  })
+
+  it('draws three variants with no stepper until the feature is switched on', async () => {
+    render(<DrawPage />)
+    await screen.findByRole('button', { name: /Draw 3 variants/ })
+    expect(screen.queryByRole('button', { name: /Fewer variants|More variants/ })).toBeNull()
+    draw(/Draw 3 variants/)
+    await waitFor(() => expect(screen.getAllByTitle('Use this one')).toHaveLength(3))
+    expect(painted).toHaveLength(3)
+  })
+
+  it('draws as many variants as the stepper says, from consecutive seeds, one card each', async () => {
+    render(<DrawPage />)
+    await switchOn()
+    fireEvent.click(button(/Fewer variants/))
+    fireEvent.click(button(/Fewer variants/))
+    draw(/Draw 1 variant$/)
+    await waitFor(() => expect(screen.getAllByTitle('Use this one')).toHaveLength(1))
+    expect(painted).toHaveLength(1)
+
+    for (let i = 0; i < 6; i++) fireEvent.click(button(/More variants/))
+    expect(button(/More variants/)).toHaveProperty('disabled', true) // Five is the most
+    draw(/Draw 5 again/)
+    await waitFor(() => expect(screen.getAllByTitle('Use this one')).toHaveLength(5))
+    expect(painted).toHaveLength(6)
+    expect(seeds.slice(1)).toEqual([0, 1, 2, 3, 4].map((i) => seeds[1] + i))
+  })
+
+  it('keeps the variants shown until the next draw, and locks the stepper while drawing', async () => {
+    render(<DrawPage />)
+    await switchOn()
+    fireEvent.click(button(/Fewer variants/))
+    draw(/Draw 2 variants/)
+    await waitFor(() => expect(screen.getAllByTitle('Use this one')).toHaveLength(2))
+
+    fireEvent.click(button(/More variants/))
+    fireEvent.click(button(/More variants/))
+    expect(screen.getAllByTitle('Use this one')).toHaveLength(2)
+    draw(/Draw 4 again/)
+    expect(screen.getByText('Drawing 1 of 4…')).toBeTruthy()
+    expect(button(/More variants/)).toHaveProperty('disabled', true)
+    await waitFor(() => expect(screen.getAllByTitle('Use this one')).toHaveLength(4))
+  })
+
+  it('keeps the choice with the story, and a new story starts from the defaults', async () => {
+    const view = render(<DrawPage />)
+    await switchOn()
+    fireEvent.click(button(/Fewer variants/))
+    await waitFor(() => expect(saves.s1.settings).toEqual({ flags: { variantCount: true }, variants: 2 }))
+
+    view.unmount()
+    render(<DrawPage />)
+    expect(await screen.findByRole('button', { name: /Draw 2 variants/ })).toBeTruthy()
+
+    delete saves.s1.settings // A story saved before settings existed
+    cleanup()
+    render(<DrawPage />)
+    expect(await screen.findByRole('button', { name: /Draw 3 variants/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /More variants/ })).toBeNull()
+  })
+
+  it('closes the settings menu with Escape', async () => {
+    render(<DrawPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Table settings/ }))
+    expect(screen.getByRole('switch', { name: /Choose how many pictures to draw/ })).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('switch')).toBeNull()
   })
 })

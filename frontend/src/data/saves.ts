@@ -5,6 +5,7 @@
 import type { ArtStyleId } from './artStyles'
 import type { Hero } from './heroes'
 import type { ScenePrompt } from './aiPrompt'
+import type { Settings } from './settings'
 import type { StoryPiece } from './story'
 import type { AssetSave } from './assets'
 
@@ -30,6 +31,10 @@ export type LayerSave = {
   dx: number
   dy: number
   scale: number
+  /** Turned clockwise about its centre, in degrees; a save from before rotation has none, which counts as 0 */
+  rotation?: number
+  /** Mirrored left to right, in the layer's own frame (before it is turned); a save from before flip has none, which counts as not flipped */
+  flipped?: boolean
   hidden: boolean
   /** The repaint instructions this layer went through, oldest first */
   edits?: string[]
@@ -81,6 +86,8 @@ export type Save = {
   phase: SavePhase
   setup: SetupSave
   play: PlaySave | null
+  /** The table's settings (settings menu); an old save has none, which means the defaults */
+  settings?: Settings
 }
 
 /** What the Load story page shows about each save. */

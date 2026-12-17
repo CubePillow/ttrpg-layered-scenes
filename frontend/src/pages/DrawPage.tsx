@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import PixelScene from '../components/pixel-scene/PixelScene'
-import { ActSteps, Button, Eyebrow, GuideHint, MusicToggle, Panel, SectionTitle } from '../components/ui'
+import { ActSteps, Button, Eyebrow, GuideHint, MusicToggle, Panel, SectionTitle, SettingsMenu } from '../components/ui'
 import { GUIDANCE } from '../data/guidance'
 import { roman } from '../data/roman'
 import { generateImage, pixelize, randomSeed } from '../api/images'
@@ -10,15 +10,19 @@ import { BASE_LOOK, promptFor, promptFromSummary } from '../data/scenePrompt'
 import { actPieces, isStale, promptOfAct, summarizeAct, withSummary } from '../data/aiPrompt'
 import { useTakingLong } from '../data/useTakingLong'
 import AiSummary from '../components/draw/AiSummary'
+import DrawButton from '../components/draw/DrawButton'
+import { clampVariants, settingsOf, variantsToDraw, withSettings, type Settings } from '../data/settings'
 import { editStory, splitStory, storyText } from '../data/story'
 import HeroLooks from '../components/heroes/HeroLooks'
 import { heroClass } from '../data/heroes'
 import { assetPieces, forText, hasSceneLeft, library, NO_PEOPLE, withoutAssets, type Asset } from '../data/assets'
 import styles from './DrawPage.module.css'
 
-const CANDIDATES = 3
 /** SDXL-Turbo reads about 75 tokens, a little over 50 words; the rest of a longer prompt is cut off */
 const PROMPT_WORDS = 55
+
+/** Cards per row: 1, 2 and 3 in one row, 4 as two by two, 5 as three over two */
+const columnsFor = (count: number) => (count <= 3 ? Math.max(1, count) : count === 4 ? 2 : 3)
 
 const saveId = () => new URLSearchParams(window.location.search).get('save')
 const wordCount = (text: string) => text.split(/\s+/).filter(Boolean).length
@@ -31,8 +35,8 @@ type Source = 'ai' | 'text'
 
 /**
  * Drawing the act: the players choose what the painter reads, the AI's summary of the act or the act's own text,
- * and can change either right here. Then three versions are drawn from consecutive seeds, like the prototype,
- * to pick one from.
+ * and can change either right here. Then the variants (three, unless the table chose another number in the
+ * settings) are drawn from consecutive seeds, like the prototype, to pick one from.
  */
 export default function DrawPage() {
   const id = saveId()
@@ -51,6 +55,9 @@ export default function DrawPage() {
   const busy = useRef(false)
 
   const pixelStyle = save?.setup.style === 'pixel'
+  const settings = settingsOf(save)
+  /** How many variants the next draw makes */
+  const variants = variantsToDraw(settings)
   const act = save?.play?.act ?? 1
   const start = save ? actStart(save.play, act) : 0
   /** Repaints already made on this act's layers; they stay in the prompt */
@@ -114,6 +121,9 @@ export default function DrawPage() {
       storeSave(id, next).catch(() => setError('The changes could not be kept. Is the backend running?'))
     }, delay)
   }
+
+  /** The table's settings are kept with the story, at once */
+  const changeSettings = (next: Settings) => update((current) => withSettings(current, next), 0)
 
   /** The act's text, changed here: the story changes too */
   const changeText = (text: string) => {
@@ -188,11 +198,12 @@ export default function DrawPage() {
     const text = prompt
     if (!text || !actText.trim() || drawing || nothingLeft) return
     const first = randomSeed()
+    const n = variants
     setError(null)
     setDrawing(true)
-    setCandidates(Array.from({ length: CANDIDATES }, (_, i) => ({ seed: first + i, image: null })))
+    setCandidates(Array.from({ length: n }, (_, i) => ({ seed: first + i, image: null })))
     // The GPU takes one request at a time, so the versions come one after another
-    for (let i = 0; i < CANDIDATES; i++) {
+    for (let i = 0; i < n; i++) {
       try {
         const image = await generateImage(text, first + i)
         // A pixel-art story gets the pixel version straight away; the plain picture is kept for splitting
@@ -231,6 +242,7 @@ export default function DrawPage() {
           <div className={styles.topActions}>
             <Button href="/">Home</Button>
             <MusicToggle />
+            {save && <SettingsMenu settings={settings} onChange={changeSettings} />}
           </div>
         </div>
         <Panel className={styles.panel}>
@@ -383,8 +395,7 @@ export default function DrawPage() {
 
               <div className={styles.actions}>
                 <Button href={storyLink}>Back</Button>
-                <Button
-                  variant="primary"
+                <DrawButton
                   disabled={!prompt || !actText.trim() || drawing || summarizing || nothingLeft}
                   title={
                     nothingLeft
@@ -394,6 +405,15 @@ export default function DrawPage() {
                         : 'Summarize with AI first, or draw from the act text'
                   }
                   onClick={draw}
+                  variants={
+                    settings.flags.variantCount
+                      ? {
+                          value: variants,
+                          locked: drawing,
+                          onChange: (value) => changeSettings({ ...settings, variants: clampVariants(value) }),
+                        }
+                      : undefined
+                  }
                 >
                   <span className={drawing ? styles.rolling : undefined} aria-hidden="true">
                     🎲
@@ -401,9 +421,9 @@ export default function DrawPage() {
                   {drawing
                     ? 'Drawing…'
                     : candidates.length
-                      ? `Draw ${CANDIDATES} again`
-                      : `Draw ${CANDIDATES} versions`}
-                </Button>
+                      ? `Draw ${variants} again`
+                      : `Draw ${variants} ${variants === 1 ? 'variant' : 'variants'}`}
+                </DrawButton>
               </div>
 
               {error && (
@@ -414,16 +434,20 @@ export default function DrawPage() {
 
               {candidates.length > 0 && <p className={styles.choose}>Choose the picture for this act</p>}
               {candidates.length > 0 && (
-                <div className={styles.candidates} aria-label="Pick a version">
+                <div
+                  className={styles.candidates}
+                  aria-label="Pick a variant"
+                  style={{ ['--columns' as string]: columnsFor(candidates.length) }}
+                >
                   {candidates.map((c, i) => (
                     <figure key={c.seed} className={styles.figure}>
                       <span className={styles.banner}>{roman(i + 1)}</span>
                       {c.image ? (
                         <button type="button" className={styles.candidate} onClick={() => pick(c)} title="Use this one">
                           {c.pixel ? (
-                            <img src={c.pixel} alt={`Version ${i + 1}, pixel art`} className={styles.pixel} />
+                            <img src={c.pixel} alt={`Variant ${i + 1}, pixel art`} className={styles.pixel} />
                           ) : (
-                            <img src={c.image} alt={`Version ${i + 1}`} />
+                            <img src={c.image} alt={`Variant ${i + 1}`} />
                           )}
                         </button>
                       ) : (
@@ -433,7 +457,7 @@ export default function DrawPage() {
                               <span className={styles.die} aria-hidden="true">
                                 🎲
                               </span>
-                              Drawing {i + 1} of {CANDIDATES}…
+                              Drawing {i + 1} of {candidates.length}…
                             </>
                           )}
                         </div>
