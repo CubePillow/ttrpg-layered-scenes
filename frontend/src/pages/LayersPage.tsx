@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import PixelScene from '../components/pixel-scene/PixelScene'
-import { ActSteps, Button, Eyebrow, GuideHint, MusicToggle, Panel, SectionTitle, TextInput } from '../components/ui'
+import { ActSteps, Button, Eyebrow, GuideHint, MusicToggle, Panel, SectionTitle, SettingsMenu, TextInput } from '../components/ui'
 import { GUIDANCE } from '../data/guidance'
 import { roman } from '../data/roman'
 import { editLayer, pixelize, splitImage } from '../api/images'
 import { pictureData, storePicture } from '../api/pictures'
 import { clearPicked, loadPicked, type PickedPicture } from '../data/picked'
 import { actStart, loadSave, storeSave, type ActSave, type Save } from '../data/saves'
+import { settingsOf, withSettings, type Settings } from '../data/settings'
 import { editStory, splitStory, storyText, type StoryPiece } from '../data/story'
 import { exportLayersZip, exportScenePng, fileSafe, pictureSize } from '../data/exportScene'
 import { resizedBox, rotatedBy } from '../data/layerTransform'
@@ -519,6 +520,14 @@ export default function LayersPage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  /** The table's settings are kept with the story, at once */
+  const changeSettings = (next: Settings) => {
+    if (!id || !save) return
+    const kept = withSettings(save, next)
+    setSave(kept)
+    storeSave(id, kept).catch(() => setError('The settings could not be kept. Is the backend running?'))
+  }
+
   /** Keeps the act (if it is not kept yet), then the story goes on with the next act, written after this one's text */
   const nextAct = async () => {
     if (!id) return
@@ -600,6 +609,7 @@ export default function LayersPage() {
           <div className={styles.topActions}>
             <Button href="/">Home</Button>
             <MusicToggle />
+            {save && <SettingsMenu settings={settingsOf(save)} onChange={changeSettings} />}
             {layers.length > 0 && (
               <Button onClick={() => keepAct()} disabled={saving === 'saving' || saving === 'saved'}>
                 {{ idle: 'Save', saving: 'Saving…', saved: 'Saved ✓', failed: 'Save again' }[saving]}

@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import HeroPortrait from '../components/party/HeroPortrait'
 import PixelScene from '../components/pixel-scene/PixelScene'
-import { ActSteps, Button, GuideHint, MusicToggle, Panel, SectionTitle } from '../components/ui'
+import { ActSteps, Button, GuideHint, MusicToggle, Panel, SectionTitle, SettingsMenu } from '../components/ui'
 import { canDictate, useDictation } from '../audio/useDictation'
 import VoiceMeter from '../components/ui/VoiceMeter'
 import { actStart, loadSave, storeSave, type Save, type ActState } from '../data/saves'
+import { settingsOf, withSettings, type Settings } from '../data/settings'
 import { editStory, splitStory, storyText, wordsByHero, type StoryPiece } from '../data/story'
 import { GUIDANCE } from '../data/guidance'
 import { roman } from '../data/roman'
@@ -94,6 +95,14 @@ export default function StoryPage() {
     }, delay)
   }
 
+  /** The table's settings are kept with the story, at once */
+  const changeSettings = (next: Settings) => {
+    if (!save || !id.current) return
+    const kept = withSettings(save, next)
+    setSave(kept)
+    storeSave(id.current, kept).catch(() => setSaveState('failed'))
+  }
+
   const type = (text: string) => {
     if (!writer) return
     const next = [...earlier, ...editStory(pieces, text, writer)]
@@ -178,9 +187,12 @@ export default function StoryPage() {
   return (
     <Frame
       actions={
-        <Button onClick={() => keep(story, 0)} disabled={saveState === 'saving'} role="status">
-          {{ saved: 'Saved ✓', saving: 'Saving…', failed: 'Not saved' }[saveState]}
-        </Button>
+        <>
+          <SettingsMenu settings={settingsOf(save)} onChange={changeSettings} />
+          <Button onClick={() => keep(story, 0)} disabled={saveState === 'saving'} role="status">
+            {{ saved: 'Saved ✓', saving: 'Saving…', failed: 'Not saved' }[saveState]}
+          </Button>
+        </>
       }
     >
       <div className={styles.titleRow}>
