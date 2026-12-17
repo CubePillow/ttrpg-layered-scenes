@@ -650,3 +650,338 @@
 .workspace .footer {
   padding-top: 6px;
 }
+
+/*
+ * The editor, laid out like an image editing program and filling the window:
+ * menu bar, options bar, then tools | canvas | panels, then a status bar. Only the panels and the canvas scroll.
+ */
+:global(body):has(.app) {
+  padding-bottom: 0;
+}
+
+.app {
+  display: grid;
+  grid-template-rows: 34px auto minmax(0, 1fr) 28px;
+  height: 100svh;
+  background: #15121c;
+  color: var(--text);
+  font-size: 12px;
+}
+
+/* Small, flat buttons, as in an editor's bars */
+.tb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tb:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.tb:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.tb[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.go {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--ink);
+}
+
+.menubar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.appTitle {
+  font-family: var(--pixel);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.appAct {
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.menubar > ol,
+.menubar > ul,
+.menubar > nav {
+  margin: 0 auto;
+  transform: scale(0.85);
+}
+
+.menuRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.menuRight button {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.optionsBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-height: 36px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.optionsBar .toolName {
+  font-size: 12px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.work {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 250px;
+  min-height: 0;
+}
+
+.work.noRail {
+  grid-template-columns: minmax(0, 1fr) 250px;
+}
+
+/* Tools: icons only, the name shows on hover */
+.work .rail {
+  position: static;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  width: auto;
+  padding: 6px 4px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.work .railTool {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  font-size: 16px;
+}
+
+.work .railLabel {
+  display: none;
+}
+
+/* The grey work area; the canvas is centred and scrolls when zoomed in */
+.canvasArea {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px;
+  background:
+    radial-gradient(circle at center, #2b2735 0, #1d1a24 70%);
+}
+
+.app .stage {
+  flex: none;
+  border: 0;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  aspect-ratio: auto;
+  box-shadow:
+    0 0 0 1px #000,
+    0 8px 30px rgba(0, 0, 0, 0.6);
+}
+
+/* The panels column: Layers, the selected layer */
+.app .side {
+  display: grid;
+  align-content: start;
+  gap: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+  border-left: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.app .pane {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.app .panelHead {
+  padding: 6px 10px;
+  font-size: 0.6rem;
+  background: var(--panel-2);
+}
+
+.statusBar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-dim);
+}
+
+.statusBar .tb {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.zoom {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.zoomValue {
+  min-width: 40px;
+  text-align: center;
+  color: var(--text);
+}
+
+.statusText {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.statusError {
+  color: #e05252;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.statusRight {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+/* Layer rows as in an editor: thin rows, the buttons only as large as they need to be */
+.app .list {
+  gap: 0;
+}
+
+.app .list li {
+  gap: 4px;
+  padding: 3px 6px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  box-shadow: none;
+}
+
+.app .list li.current {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.app .layerName {
+  flex: 1;
+  gap: 6px;
+  font-size: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.app .layerName img {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 1px;
+  border-width: 1px;
+}
+
+.app .list .tools {
+  flex: none;
+  gap: 1px;
+}
+
+.app .eye {
+  width: 20px;
+  height: 20px;
+  border-width: 1px;
+  font-size: 9px;
+}
+
+.app .eye svg {
+  width: 12px;
+  height: 10px;
+}
+
+.app .side {
+  overflow-x: hidden;
+}
+
+/* The panels never grow wider than their column; long names are cut with … */
+.app .side {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.app .pane,
+.app .list,
+.app .list li {
+  min-width: 0;
+}
+
+/* The selected layer's panel, compact */
+.app .editBox {
+  gap: 6px;
+  padding: 8px;
+  border-width: 1px;
+}
+
+.app .editTitle {
+  font-size: 0.6rem;
+}
+
+.app .editText {
+  font-size: 12px;
+}
+
+.app .pane > .tb {
+  justify-self: start;
+}

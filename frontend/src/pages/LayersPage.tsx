@@ -218,6 +218,25 @@ export default function LayersPage() {
   /** Saving the scene or its layers as files */
   const [exporting, setExporting] = useState<'scene' | 'layers' | null>(null)
   const stage = useRef<HTMLDivElement>(null)
+  /** The grey work area round the canvas; the canvas is fitted into it, or zoomed */
+  const area = useRef<HTMLDivElement>(null)
+  const [areaSize, setAreaSize] = useState({ w: 600, h: 600 })
+  const [zoom, setZoom] = useState<'fit' | number>('fit')
+  /** The picture's size in pixels (pictures are square) */
+  const [natural, setNatural] = useState(1024)
+  useEffect(() => {
+    const el = area.current
+    if (!el) return
+    const watch = new ResizeObserver(([entry]) =>
+      setAreaSize({ w: entry.contentRect.width, h: entry.contentRect.height }),
+    )
+    watch.observe(el)
+    return () => watch.disconnect()
+  })
+  const fitSide = Math.max(120, Math.min(areaSize.w, areaSize.h) - 40)
+  const side = zoom === 'fit' ? fitSide : Math.round(natural * zoom)
+  const zoomBy = (factor: number) =>
+    setZoom(Math.min(4, Math.max(0.1, Math.round((side / natural) * factor * 100) / 100)))
   /** The drag going on: moving a layer, or resizing it from its corner */
   const drag = useRef<{ index: number; mode: 'move' | 'resize'; px: number; py: number; box: StageLayer } | null>(null)
   /** The eraser: on or off, its size, and the stroke being rubbed */
@@ -734,6 +753,402 @@ export default function LayersPage() {
 
   const percent = (n: number) => `${n * 100}%`
 
+  if (picked && layers.length > 0) {
+    const act = openAct ?? save?.play?.act ?? 1
+    const zoomPercent = Math.round((side / natural) * 100)
+    return (
+      <div className={styles.app}>
+        <header className={styles.menubar}>
+          <strong className={styles.appTitle}>{save?.setup.title ?? 'Layers'}</strong>
+          <span className={styles.appAct}>
+            Act {roman(act)}
+            {openAct && openAct < (save?.play?.act ?? 1) ? ' · drawn earlier' : ''}
+          </span>
+          <ActSteps current={2} />
+          <span className={styles.menuRight}>
+            <button
+              type="button"
+              className={styles.tb}
+              onClick={() => keepAct()}
+              disabled={saving === 'saving' || saving === 'saved'}
+            >
+              {{ idle: 'Save', saving: 'Saving…', saved: 'Saved ✓', failed: 'Save again' }[saving]}
+            </button>
+            <MusicToggle />
+            <a className={styles.tb} href="/" title="Home">
+              ⌂
+            </a>
+          </span>
+        </header>
+        <div className={styles.optionsBar}>
+          <div className={styles.options}>
+            <span className={styles.toolName}>{TOOLS.find((t) => t.id === tool)?.label}</span>
+            {tool === 'erase' && (
+              <span className={styles.brushes} role="radiogroup" aria-label="Eraser size">
+                {BRUSHES.map((b) => (
+                  <button
+                    key={b.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={brush === b.px}
+                    className={styles.brush}
+                    onClick={() => setBrush(b.px)}
+                  >
+                    <span style={{ width: b.px, height: b.px }} aria-hidden="true" />
+                    {b.label}
+                  </button>
+                ))}
+              </span>
+            )}
+            <span className={notice ? styles.notice : styles.hint} role="status">
+              {notice ??
+                (arrangeOnly
+                  ? 'This act is drawn: its layers can be moved, resized, reordered and hidden'
+                  : tool === 'erase'
+                    ? selected === null || selected === 0
+                      ? 'Select a layer to erase from'
+                      : `Rub over ${layers[selected]?.name} · Undo takes a stroke back`
+                    : tool === 'repaint'
+                      ? selected === null
+                        ? 'Select a layer to repaint'
+                        : 'Describe the change under Selected layer'
+                      : 'Drag to move · drag the corner to resize · arrow keys nudge')}
+            </span>
+          </div>
+          <div className={styles.actions}>
+            <button type="button" className={styles.tb} onClick={undo} disabled={undoCount === 0} title="Undo (Ctrl+Z)">
+              ↶ Undo
+            </button>
+            <button type="button" className={styles.tb} onClick={redo} disabled={redoCount === 0} title="Redo (Ctrl+Y)">
+              ↷ Redo
+            </button>
+            <button
+              type="button"
+              className={styles.tb}
+              onClick={() => commit(layers.map((l) => ({ ...l, ...l.start, hidden: false })))}
+            >
+              Reset
+            </button>
+            {!arrangeOnly && (
+              <button type="button" className={styles.tb} onClick={splitAgain}>
+                Split again
+              </button>
+            )}
+            <button
+              type="button"
+              className={styles.tb}
+              onClick={() => void exportAs('scene')}
+              disabled={exporting !== null}
+              title="Save the scene as it looks now, as one PNG"
+            >
+              {exporting === 'scene' ? 'Saving…' : '⤓ PNG'}
+            </button>
+            <button
+              type="button"
+              className={styles.tb}
+              onClick={() => void exportAs('layers')}
+              disabled={exporting !== null}
+              title="Save every shown layer as its own PNG, in one ZIP"
+            >
+              {exporting === 'layers' ? 'Saving…' : '⤓ Layers'}
+            </button>
+          </div>
+        </div>
+        <div className={`${styles.work} ${arrangeOnly ? styles.noRail : ''}`}>
+          {!arrangeOnly && (
+            <nav className={styles.rail} aria-label="Tools">
+              {TOOLS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className={styles.railTool}
+                  aria-pressed={tool === t.id}
+                  title={`${t.label} (${t.key.toUpperCase()}) · ${t.tip}`}
+                  onClick={() => pickTool(t.id)}
+                >
+                  <span aria-hidden="true">{t.icon}</span>
+                  <span className={styles.railLabel}>{t.label}</span>
+                </button>
+              ))}
+            </nav>
+          )}
+          <div
+            ref={area}
+            className={styles.canvasArea}
+            onWheel={(event) => {
+              if (!event.ctrlKey && !event.altKey) return
+              event.preventDefault()
+              zoomBy(event.deltaY < 0 ? 1.25 : 0.8)
+            }}
+          >
+            <div
+              ref={stage}
+              className={`${styles.stage} ${erasing ? styles.erasing : ''}`}
+              style={{ width: side, height: side }}
+              tabIndex={0}
+              aria-label="The scene: drag a layer to move it, drag its corner to resize it, arrow keys nudge it"
+              onPointerDown={() => setSelected(null)}
+              onKeyDown={nudge}
+              onDragOver={(event) => {
+                if (event.dataTransfer.types.includes('text/asset-id')) event.preventDefault()
+              }}
+              onDrop={(event) => {
+                const asset = library(save).find((a) => a.id === event.dataTransfer.getData('text/asset-id'))
+                const box = stage.current?.getBoundingClientRect()
+                if (!asset || !box) return
+                event.preventDefault()
+                void addAsset(asset, {
+                  x: (event.clientX - box.left) / box.width,
+                  y: (event.clientY - box.top) / box.height,
+                })
+              }}
+            >
+              {layers.map((l, i) =>
+                l.hidden ? null : (
+                  <div
+                    key={l.name + i}
+                    className={`${styles.layer} ${i === 0 ? styles.background : ''} ${selected === i ? styles.selected : ''}`}
+                    style={{ left: percent(l.x), top: percent(l.y), width: percent(l.w), height: percent(l.h) }}
+                    onPointerDown={(e) =>
+                      !erasing
+                        ? startDrag(e, i, 'move')
+                        : selected === i
+                          ? void startRub(e, i)
+                          : (e.stopPropagation(), setSelected(i))
+                    }
+                    onPointerMove={(e) => (rubbing.current ? moveRub(e) : moveDrag(e))}
+                    onPointerUp={() => (rubbing.current ? endRub() : endDrag())}
+                    onPointerCancel={() => (rubbing.current ? endRub() : endDrag())}
+                  >
+                    <img
+                      src={l.image}
+                      alt={l.name}
+                      draggable={false}
+                      className={pixelStyle ? styles.pixel : undefined}
+                      onLoad={i === 0 ? (e) => setNatural(e.currentTarget.naturalWidth || 1024) : undefined}
+                    />
+                    {selected === i && !erasing && (
+                      <span
+                        className={styles.handle}
+                        aria-hidden="true"
+                        onPointerDown={(e) => startDrag(e, i, 'resize')}
+                        onPointerMove={moveDrag}
+                        onPointerUp={endDrag}
+                        onPointerCancel={endDrag}
+                      />
+                    )}
+                  </div>
+                ),
+              )}
+            </div>
+          </div>
+          <div className={styles.side}>
+            <details className={styles.pane} open>
+              <summary className={styles.panelHead}>Layers</summary>
+              <ol className={styles.list}>
+                {/* Like an editor: the front layer on top, the background at the bottom */}
+                {layers
+                  .map((l, i) => [l, i] as const)
+                  .reverse()
+                  .map(([l, i]) => (
+                    <li key={l.name + i} className={selected === i ? styles.current : undefined}>
+                      <button type="button" className={styles.layerName} onClick={() => setSelected(i)}>
+                        <img src={l.image} alt="" className={pixelStyle ? styles.pixel : undefined} />
+                        {l.name}
+                      </button>
+                      <span className={styles.tools}>
+                        {i > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              className={styles.eye}
+                              aria-label={`Move ${l.name} to the front`}
+                              title="Further to the front"
+                              disabled={i === layers.length - 1}
+                              onClick={() => reorder(i, 1)}
+                            >
+                              ▲
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.eye}
+                              aria-label={`Move ${l.name} to the back`}
+                              title="Further to the back"
+                              disabled={i === 1}
+                              onClick={() => reorder(i, -1)}
+                            >
+                              ▼
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          className={styles.eye}
+                          aria-pressed={!l.hidden}
+                          aria-label={l.hidden ? `Show ${l.name}` : `Hide ${l.name}`}
+                          title={l.hidden ? 'Show' : 'Hide'}
+                          onClick={() => change(i, { hidden: !l.hidden })}
+                        >
+                          <EyeIcon open={!l.hidden} />
+                        </button>
+                        {i > 0 && !arrangeOnly && (
+                          <button
+                            type="button"
+                            className={`${styles.eye} ${styles.bin}`}
+                            aria-label={`Delete ${l.name}`}
+                            title="Delete this layer"
+                            onClick={() => remove(i)}
+                          >
+                            <BinIcon />
+                          </button>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+              </ol>
+            </details>
+            {!arrangeOnly && (
+              <details className={styles.pane} open>
+                <summary className={styles.panelHead}>
+                  Selected layer{' '}
+                  <span className={styles.panelNote}>
+                    {selected !== null && layers[selected] ? layers[selected].name : 'no layer selected'}
+                  </span>
+                </summary>
+                {selected === null || !layers[selected] ? (
+                  <p className={styles.assetHint}>Click a layer in the scene or in Layers.</p>
+                ) : (
+                  <form
+                    className={styles.editBox}
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      repaint()
+                    }}
+                  >
+                    <label htmlFor="repaint" className={styles.editTitle}>
+                      ✎ Repaint the {layers[selected].name}
+                    </label>
+                    <span className={styles.hint}>Describe the change</span>
+                    <textarea
+                      id="repaint"
+                      className={styles.editText}
+                      rows={4}
+                      placeholder="e.g. autumn leaves, orange and red"
+                      value={editText}
+                      maxLength={300}
+                      disabled={editing}
+                      onChange={(e) => setEditText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault()
+                          repaint()
+                        }
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className={`${styles.tb} ${styles.go}`}
+                      disabled={!editText.trim() || editing}
+                    >
+                      {editing ? 'Repainting… (~30 s)' : 'Repaint'}
+                    </button>
+                    {editNote && <span className={styles.hint}>{editNote}</span>}
+                  </form>
+                )}
+                {!arrangeOnly && selected !== null && selected > 0 && layers[selected] && (
+                  <button
+                    type="button"
+                    className={styles.tb}
+                    onClick={() => void keepAsAsset(selected)}
+                    disabled={keeping}
+                    title="Keep this layer, to drag it into later scenes"
+                  >
+                    {keeping ? 'Keeping…' : '★ Keep'}
+                  </button>
+                )}
+              </details>
+            )}
+          </div>
+        </div>
+        <footer className={styles.statusBar}>
+          <span className={styles.zoom} role="group" aria-label="Zoom">
+            <button type="button" className={styles.tb} title="Zoom out (Ctrl+wheel)" onClick={() => zoomBy(0.8)}>
+              −
+            </button>
+            <span className={styles.zoomValue}>{zoomPercent}%</span>
+            <button type="button" className={styles.tb} title="Zoom in (Ctrl+wheel)" onClick={() => zoomBy(1.25)}>
+              +
+            </button>
+            <button
+              type="button"
+              className={styles.tb}
+              aria-pressed={zoom === 'fit'}
+              title="Fit the canvas in the window"
+              onClick={() => setZoom('fit')}
+            >
+              Fit
+            </button>
+            <button
+              type="button"
+              className={styles.tb}
+              aria-pressed={zoom !== 'fit' && zoomPercent === 100}
+              title="Actual size"
+              onClick={() => setZoom(1)}
+            >
+              100%
+            </button>
+          </span>
+          <span className={styles.statusText}>
+            {natural} × {natural} px
+            {selected !== null && layers[selected] ? ` · ${layers[selected].name}` : ''}
+          </span>
+          {error && (
+            <span className={styles.statusError} role="alert">
+              {error}
+            </span>
+          )}
+          <span className={styles.statusRight}>
+            {openAct && openAct < (save?.play?.act ?? 1) ? (
+              <>
+                <a className={styles.tb} href={storyLink}>
+                  Back
+                </a>
+                <a className={styles.tb} href={storyLink}>
+                  Back to the story →
+                </a>
+              </>
+            ) : (
+              <>
+                <a className={styles.tb} href={drawLink}>
+                  Back
+                </a>
+                <button
+                  type="button"
+                  className={`${styles.tb} ${styles.go}`}
+                  onClick={nextAct}
+                  disabled={saving === 'saving'}
+                >
+                  {saving === 'saving' ? 'Saving…' : `Write act ${(save?.play?.act ?? 1) + 1} →`}
+                </button>
+              </>
+            )}
+          </span>
+        </footer>
+        {saveId() && save && (
+          <HeroLooks
+            saveId={saveId()!}
+            save={save}
+            onChange={setSave}
+            actText={!arrangeOnly ? actText : undefined}
+            useHint={!arrangeOnly ? 'Drag into the scene, or click to add it.' : undefined}
+            onUse={!arrangeOnly ? (asset) => void addAsset(asset) : undefined}
+            adding={adding}
+          />
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className={styles.page}>
       <PixelScene highlight={null} className={styles.scene} />
@@ -818,284 +1233,7 @@ export default function LayersPage() {
                 </Button>
               </footer>
             </>
-          ) : (
-            <>
-              <div className={styles.toolbar}>
-                <div className={styles.options}>
-                  <span className={styles.toolName}>{TOOLS.find((t) => t.id === tool)?.label}</span>
-                  {tool === 'erase' && (
-                    <span className={styles.brushes} role="radiogroup" aria-label="Eraser size">
-                      {BRUSHES.map((b) => (
-                        <button
-                          key={b.label}
-                          type="button"
-                          role="radio"
-                          aria-checked={brush === b.px}
-                          className={styles.brush}
-                          onClick={() => setBrush(b.px)}
-                        >
-                          <span style={{ width: b.px, height: b.px }} aria-hidden="true" />
-                          {b.label}
-                        </button>
-                      ))}
-                    </span>
-                  )}
-                  <span className={notice ? styles.notice : styles.hint} role="status">
-                    {notice ??
-                      (arrangeOnly
-                        ? 'This act is drawn: its layers can be moved, resized, reordered and hidden'
-                        : tool === 'erase'
-                          ? selected === null || selected === 0
-                            ? 'Select a layer to erase from'
-                            : `Rub over ${layers[selected]?.name} · Undo takes a stroke back`
-                          : tool === 'repaint'
-                            ? selected === null
-                              ? 'Select a layer to repaint'
-                              : 'Describe the change under Selected layer'
-                            : 'Drag to move · drag the corner to resize · arrow keys nudge')}
-                  </span>
-                </div>
-                <div className={styles.tools}>
-                  <Button onClick={undo} disabled={undoCount === 0} title="Undo (Ctrl+Z)">
-                    ↶ Undo
-                  </Button>
-                  <Button onClick={redo} disabled={redoCount === 0} title="Redo (Ctrl+Y)">
-                    ↷ Redo
-                  </Button>
-                  <Button onClick={() => commit(layers.map((l) => ({ ...l, ...l.start, hidden: false })))}>
-                    Reset
-                  </Button>
-                  {!arrangeOnly && <Button onClick={splitAgain}>Split again</Button>}
-                  <Button
-                    onClick={() => void exportAs('scene')}
-                    disabled={exporting !== null}
-                    title="Save the scene as it looks now, as one PNG"
-                  >
-                    {exporting === 'scene' ? 'Saving…' : '⤓ PNG'}
-                  </Button>
-                  <Button
-                    onClick={() => void exportAs('layers')}
-                    disabled={exporting !== null}
-                    title="Save every shown layer as its own PNG, in one ZIP"
-                  >
-                    {exporting === 'layers' ? 'Saving…' : '⤓ Layers'}
-                  </Button>
-                </div>
-              </div>
-              <div className={styles.editor}>
-                {!arrangeOnly && (
-                  <nav className={styles.rail} aria-label="Tools">
-                    {TOOLS.map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        className={styles.railTool}
-                        aria-pressed={tool === t.id}
-                        title={`${t.label} (${t.key.toUpperCase()}) · ${t.tip}`}
-                        onClick={() => pickTool(t.id)}
-                      >
-                        <span aria-hidden="true">{t.icon}</span>
-                        <span className={styles.railLabel}>{t.label}</span>
-                      </button>
-                    ))}
-                  </nav>
-                )}
-                <div
-                  ref={stage}
-                  className={`${styles.stage} ${erasing ? styles.erasing : ''}`}
-                  tabIndex={0}
-                  aria-label="The scene: drag a layer to move it, drag its corner to resize it, arrow keys nudge it"
-                  onPointerDown={() => setSelected(null)}
-                  onKeyDown={nudge}
-                  onDragOver={(event) => {
-                    if (event.dataTransfer.types.includes('text/asset-id')) event.preventDefault()
-                  }}
-                  onDrop={(event) => {
-                    const asset = library(save).find((a) => a.id === event.dataTransfer.getData('text/asset-id'))
-                    const box = stage.current?.getBoundingClientRect()
-                    if (!asset || !box) return
-                    event.preventDefault()
-                    void addAsset(asset, {
-                      x: (event.clientX - box.left) / box.width,
-                      y: (event.clientY - box.top) / box.height,
-                    })
-                  }}
-                >
-                  {layers.map((l, i) =>
-                    l.hidden ? null : (
-                      <div
-                        key={l.name + i}
-                        className={`${styles.layer} ${i === 0 ? styles.background : ''} ${selected === i ? styles.selected : ''}`}
-                        style={{ left: percent(l.x), top: percent(l.y), width: percent(l.w), height: percent(l.h) }}
-                        onPointerDown={(e) =>
-                          !erasing
-                            ? startDrag(e, i, 'move')
-                            : selected === i
-                              ? void startRub(e, i)
-                              : (e.stopPropagation(), setSelected(i))
-                        }
-                        onPointerMove={(e) => (rubbing.current ? moveRub(e) : moveDrag(e))}
-                        onPointerUp={() => (rubbing.current ? endRub() : endDrag())}
-                        onPointerCancel={() => (rubbing.current ? endRub() : endDrag())}
-                      >
-                        <img
-                          src={l.image}
-                          alt={l.name}
-                          draggable={false}
-                          className={pixelStyle ? styles.pixel : undefined}
-                        />
-                        {selected === i && !erasing && (
-                          <span
-                            className={styles.handle}
-                            aria-hidden="true"
-                            onPointerDown={(e) => startDrag(e, i, 'resize')}
-                            onPointerMove={moveDrag}
-                            onPointerUp={endDrag}
-                            onPointerCancel={endDrag}
-                          />
-                        )}
-                      </div>
-                    ),
-                  )}
-                </div>
-
-                <div className={styles.side}>
-                  <details className={styles.pane} open>
-                    <summary className={styles.panelHead}>Layers</summary>
-                    <ol className={styles.list}>
-                      {layers.map((l, i) => (
-                        <li key={l.name + i} className={selected === i ? styles.current : undefined}>
-                          <button type="button" className={styles.layerName} onClick={() => setSelected(i)}>
-                            <img src={l.image} alt="" className={pixelStyle ? styles.pixel : undefined} />
-                            {l.name}
-                          </button>
-                          <span className={styles.tools}>
-                            {i > 0 && (
-                              <>
-                                <button
-                                  type="button"
-                                  className={styles.eye}
-                                  aria-label={`Move ${l.name} to the front`}
-                                  title="Further to the front"
-                                  disabled={i === layers.length - 1}
-                                  onClick={() => reorder(i, 1)}
-                                >
-                                  ▲
-                                </button>
-                                <button
-                                  type="button"
-                                  className={styles.eye}
-                                  aria-label={`Move ${l.name} to the back`}
-                                  title="Further to the back"
-                                  disabled={i === 1}
-                                  onClick={() => reorder(i, -1)}
-                                >
-                                  ▼
-                                </button>
-                              </>
-                            )}
-                            <button
-                              type="button"
-                              className={styles.eye}
-                              aria-pressed={!l.hidden}
-                              aria-label={l.hidden ? `Show ${l.name}` : `Hide ${l.name}`}
-                              title={l.hidden ? 'Show' : 'Hide'}
-                              onClick={() => change(i, { hidden: !l.hidden })}
-                            >
-                              <EyeIcon open={!l.hidden} />
-                            </button>
-                            {i > 0 && !arrangeOnly && (
-                              <button
-                                type="button"
-                                className={`${styles.eye} ${styles.bin}`}
-                                aria-label={`Delete ${l.name}`}
-                                title="Delete this layer"
-                                onClick={() => remove(i)}
-                              >
-                                <BinIcon />
-                              </button>
-                            )}
-                          </span>
-                        </li>
-                      ))}
-                    </ol>
-                  </details>
-                  {!arrangeOnly && (
-                    <details className={styles.pane} open>
-                      <summary className={styles.panelHead}>
-                        Selected layer{' '}
-                        <span className={styles.panelNote}>
-                          {selected !== null && layers[selected] ? layers[selected].name : 'no layer selected'}
-                        </span>
-                      </summary>
-                      {selected === null || !layers[selected] ? (
-                        <p className={styles.assetHint}>Click a layer in the scene or in Layers.</p>
-                      ) : (
-                        <form
-                          className={styles.editBox}
-                          onSubmit={(event) => {
-                            event.preventDefault()
-                            repaint()
-                          }}
-                        >
-                          <label htmlFor="repaint" className={styles.editTitle}>
-                            ✎ Repaint the {layers[selected].name}
-                          </label>
-                          <span className={styles.hint}>Describe the change</span>
-                          <textarea
-                            id="repaint"
-                            className={styles.editText}
-                            rows={4}
-                            placeholder="e.g. autumn leaves, orange and red"
-                            value={editText}
-                            maxLength={300}
-                            disabled={editing}
-                            onChange={(e) => setEditText(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && !e.shiftKey) {
-                                e.preventDefault()
-                                repaint()
-                              }
-                            }}
-                          />
-                          <Button type="submit" variant="primary" disabled={!editText.trim() || editing}>
-                            {editing ? 'Repainting… (~30 s)' : 'Repaint'}
-                          </Button>
-                          {editNote && <span className={styles.hint}>{editNote}</span>}
-                        </form>
-                      )}
-                      {!arrangeOnly && selected !== null && selected > 0 && layers[selected] && (
-                        <Button
-                          onClick={() => void keepAsAsset(selected)}
-                          disabled={keeping}
-                          title="Keep this layer, to drag it into later scenes"
-                        >
-                          {keeping ? 'Keeping…' : '★ Keep'}
-                        </Button>
-                      )}
-                    </details>
-                  )}
-                </div>
-              </div>
-              <footer className={styles.footer}>
-                {openAct && openAct < (save?.play?.act ?? 1) ? (
-                  <>
-                    <Button href={storyLink}>Back</Button>
-                    <Button variant="primary" href={storyLink}>
-                      Back to the story →
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <Button href={drawLink}>Back</Button>
-                    <Button variant="primary" onClick={nextAct} disabled={saving === 'saving'}>
-                      {saving === 'saving' ? 'Saving…' : `Write act ${(save?.play?.act ?? 1) + 1} →`}
-                    </Button>
-                  </>
-                )}
-              </footer>
-            </>
-          )}
+          ) : null}
 
           {error && (
             <p className={styles.error} role="alert">
