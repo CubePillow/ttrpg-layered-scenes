@@ -9,6 +9,7 @@ import { editStory, splitStory, storyText, wordsByHero, type StoryPiece } from '
 import { GUIDANCE } from '../data/guidance'
 import { roman } from '../data/roman'
 import styles from './StoryPage.module.css'
+import HeroLooks from '../components/heroes/HeroLooks'
 
 type SaveState = 'saved' | 'saving' | 'failed'
 
@@ -351,6 +352,7 @@ export default function StoryPage() {
           Draw this scene
         </Button>
       </div>
+      {saveId() && <HeroLooks saveId={saveId()!} save={save} onChange={setSave} />}
     </Frame>
   )
 }

@@ -11,6 +11,7 @@ import DrawPage from './DrawPage'
 
 vi.mock('../components/pixel-scene/PixelScene', () => ({ default: () => null }))
 vi.mock('../components/ui/MusicToggle', () => ({ default: () => null })) // jsdom has no AudioContext
+vi.mock('../components/heroes/HeroLooks', () => ({ default: () => null })) // draws hero looks; its own window
 
 const party = [
   { id: 'h1', classId: 'wizard', name: 'Mira', color: '#4f7fd9' },

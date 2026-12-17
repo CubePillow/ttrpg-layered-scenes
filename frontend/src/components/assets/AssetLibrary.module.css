@@ -1,0 +1,124 @@
+/* The asset library: groups of pictures to click or drag into the scene */
+.library {
+  display: grid;
+  gap: 8px;
+}
+
+.group {
+  display: grid;
+  gap: 4px;
+}
+
+.groupHead {
+  margin: 0;
+  font-family: var(--pixel);
+  font-size: 0.55rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.groupHead small {
+  text-transform: none;
+  letter-spacing: 0;
+  opacity: 0.8;
+}
+
+.list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cell {
+  position: relative;
+}
+
+.item {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: 72px;
+  padding: 4px;
+  border: 2px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.7rem;
+  cursor: grab;
+}
+
+.item:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.item img {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+
+/* Named in this act's text */
+.mentioned {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+  animation: named 1.6s ease-in-out 2;
+}
+
+/* A hero still without a look: click to choose one */
+.lookless {
+  cursor: pointer;
+  border-style: dashed;
+  color: var(--text-dim);
+}
+
+.noLook {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  color: var(--hero, var(--text-dim));
+  font-family: var(--pixel);
+  font-size: 1.2rem;
+}
+
+/* ↻ new looks for a hero, × forget a prop */
+.corner {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.7rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.corner:hover {
+  color: var(--text);
+}
+
+.hint {
+  margin: 0;
+  font-size: 0.7rem;
+  color: var(--text-dim);
+}
+
+@keyframes named {
+  50% {
+    box-shadow: 0 0 0 5px var(--accent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mentioned {
+    animation: none;
+  }
+}

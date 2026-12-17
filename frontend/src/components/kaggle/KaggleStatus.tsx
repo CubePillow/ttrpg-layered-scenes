@@ -22,7 +22,10 @@ const TITLES: Record<string, string> = {
 }
 
 /** Shows how far the connection to the Kaggle GPU session has come, on every page. */
-export default function KaggleStatus() {
+/** `onChange` hears the stage and the title, for the dock's tab */
+export default function KaggleStatus({
+  onChange,
+}: { onChange?: (state: { stage: string; title: string }) => void } = {}) {
   const [status, setStatus] = useState<KaggleState | null>(null)
   const [offline, setOffline] = useState(false)
   const [open, setOpen] = useState(false)
@@ -56,6 +59,10 @@ export default function KaggleStatus() {
   const stage = offline ? 'offline' : (status?.stage ?? 'off')
   const current = STEPS.findIndex((step) => step.stage === stage)
   const connecting = current >= 0 && stage !== 'ready'
+  const title = offline ? 'Backend offline' : TITLES[stage]
+  useEffect(() => {
+    onChange?.({ stage, title })
+  }, [onChange, stage, title])
   const canConnect = !offline && (stage === 'off' || stage === 'failed')
   const canStop = !offline && (connecting || stage === 'ready')
 
@@ -63,7 +70,7 @@ export default function KaggleStatus() {
     <aside className={styles.box} aria-label="Kaggle connection">
       <button type="button" className={styles.summary} aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className={cx(styles.dot, styles[stage])} aria-hidden="true" />
-        <span>{offline ? 'Backend offline' : TITLES[stage]}</span>
+        <span>{title}</span>
         {connecting && <span className={styles.percent}>{status?.progress}%</span>}
       </button>
 

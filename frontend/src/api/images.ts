@@ -78,3 +78,15 @@ export async function editLayer(image: string, name: string, change: string, see
   const data: { image: string; report: { accepted?: boolean } } = await response.json()
   return { image: data.image, accepted: data.report?.accepted !== false }
 }
+
+/** A picture on a plain white background with that background made see-through (backend/cutout.py, no AI). */
+export async function cutout(image: string): Promise<string> {
+  const response = await fetch('/api/images/cutout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image }),
+  })
+  if (!response.ok) throw new Error(`The background could not be removed (${response.status}).`)
+  const data: { image: string } = await response.json()
+  return data.image
+}

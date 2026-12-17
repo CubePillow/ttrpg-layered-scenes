@@ -11,6 +11,7 @@ import { actPieces, isStale, promptOfAct, summarizeAct, withSummary } from '../d
 import { useTakingLong } from '../data/useTakingLong'
 import AiSummary from '../components/draw/AiSummary'
 import { editStory, splitStory, storyText } from '../data/story'
+import HeroLooks from '../components/heroes/HeroLooks'
 import styles from './DrawPage.module.css'
 
 const CANDIDATES = 3
@@ -352,6 +353,8 @@ export default function DrawPage() {
             </>
           )}
         </Panel>
+        {/* Hero looks keep drawing here too, so a page change after the style step does not stop them */}
+        {saveId() && save && <HeroLooks saveId={saveId()!} save={save} onChange={setSave} />}
       </main>
     </div>
   )

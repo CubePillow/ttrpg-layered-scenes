@@ -6,6 +6,7 @@ import type { ArtStyleId } from './artStyles'
 import type { Hero } from './heroes'
 import type { ScenePrompt } from './aiPrompt'
 import type { StoryPiece } from './story'
+import type { AssetSave } from './assets'
 
 export const SAVE_VERSION = 2
 
@@ -64,6 +65,10 @@ export type PlaySave = {
   /** The gamemaster's direction for the players' story contributions */
   gmDirection?: string
   story?: StoryPiece[]
+  /** Each hero's chosen look: a transparent picture of them standing, by hero id -> picture id (pictures.py) */
+  heroLooks?: Record<string, string>
+  /** Layers kept to use again in later scenes (data/assets.ts); the heroes' looks are assets too */
+  assets?: AssetSave[]
   /** The AI summary of the act being played (drawing page), as the players edited it, and whether it is drawn */
   scenePrompt?: ScenePrompt
   acts?: ActSave[]
