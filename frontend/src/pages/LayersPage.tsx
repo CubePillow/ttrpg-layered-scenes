@@ -9,6 +9,7 @@ import { clearPicked, loadPicked, type PickedPicture } from '../data/picked'
 import { actStart, loadSave, storeSave, type ActSave, type Save } from '../data/saves'
 import { editStory, splitStory, storyText, type StoryPiece } from '../data/story'
 import { exportLayersZip, exportScenePng, fileSafe, pictureSize } from '../data/exportScene'
+import { resizedBox, rotatedBy } from '../data/layerTransform'
 import styles from './LayersPage.module.css'
 
 const MAX_OBJECTS = 8
@@ -31,6 +32,10 @@ type StageLayer = {
   y: number
   w: number
   h: number
+  /** Turned clockwise about the centre of its box, in degrees */
+  rotation: number
+  /** Mirrored left to right in its own frame, before it is turned */
+  flipped: boolean
   hidden: boolean
   /** The repaint instructions this layer went through, oldest first; they also go into the act's prompt */
   edits?: string[]
@@ -87,6 +92,8 @@ async function stageLayers(parts: Part[], pixelStyle: boolean): Promise<StageLay
     source: part.image,
     sourceId: part.id,
     ...box,
+    rotation: 0,
+    flipped: false,
     hidden: false,
     start: box,
   })
@@ -100,23 +107,30 @@ async function stageLayers(parts: Part[], pixelStyle: boolean): Promise<StageLay
   return parts.flatMap((p, i) => (cut[i] ? [layer(p, cut[i].image, cut[i])] : []))
 }
 
-/** Moves and resizes from where each layer was cut, as kept in the save */
+/** Moves, resizes, turns and flips from where each layer was cut, as kept in the save */
 const moved = (l: StageLayer) => ({
   dx: l.x - l.start.x,
   dy: l.y - l.start.y,
   scale: l.w / l.start.w,
+  rotation: l.rotation,
+  flipped: l.flipped,
   hidden: l.hidden,
   edits: l.edits ?? [],
   removed: l.removed,
 })
 
 /** A layer made ready again, put back where it was moved to, with its repaints */
-const placeAgain = (l: StageLayer, m: ReturnType<typeof moved>): StageLayer => ({
+const placeAgain = (
+  l: StageLayer,
+  m: Omit<ReturnType<typeof moved>, 'rotation' | 'flipped'> & { rotation?: number; flipped?: boolean },
+): StageLayer => ({
   ...l,
   x: l.x + m.dx,
   y: l.y + m.dy,
   w: l.w * m.scale,
   h: l.h * m.scale,
+  rotation: m.rotation ?? 0, // A save from before rotation has none
+  flipped: m.flipped ?? false, // Nor has one from before flip
   hidden: m.hidden,
   edits: m.edits,
   removed: m.removed,
@@ -197,8 +211,14 @@ export default function LayersPage() {
   /** Saving the scene or its layers as files */
   const [exporting, setExporting] = useState<'scene' | 'layers' | null>(null)
   const stage = useRef<HTMLDivElement>(null)
-  /** The drag going on: moving a layer, or resizing it from its corner */
-  const drag = useRef<{ index: number; mode: 'move' | 'resize'; px: number; py: number; box: StageLayer } | null>(null)
+  /** The drag going on: moving a layer, resizing it from its corner, or turning it by its round handle */
+  const drag = useRef<{
+    index: number
+    mode: 'move' | 'resize' | 'rotate'
+    px: number
+    py: number
+    box: StageLayer
+  } | null>(null)
 
   useEffect(() => {
     if (!id) return
@@ -514,7 +534,7 @@ export default function LayersPage() {
     }
   }
 
-  const startDrag = (event: ReactPointerEvent, index: number, mode: 'move' | 'resize') => {
+  const startDrag = (event: ReactPointerEvent, index: number, mode: 'move' | 'resize' | 'rotate') => {
     if (index === 0) return // The background stays where it is
     event.preventDefault()
     event.stopPropagation()
@@ -526,16 +546,24 @@ export default function LayersPage() {
 
   const moveDrag = (event: ReactPointerEvent) => {
     const d = drag.current
-    const size = stage.current?.getBoundingClientRect()
-    if (!d || !size) return
+    const area = stage.current
+    const size = area?.getBoundingClientRect()
+    if (!d || !area || !size) return
     const dx = (event.clientX - d.px) / size.width
     const dy = (event.clientY - d.py) / size.height
     if (d.mode === 'move') {
       change(d.index, { x: d.box.x + dx, y: d.box.y + dy }, false)
-    } else {
+    } else if (d.mode === 'resize') {
       // From the bottom right corner, keeping the layer's shape
-      const scale = Math.max(MIN_SIZE / d.box.w, (d.box.w + dx) / d.box.w)
-      change(d.index, { w: d.box.w * scale, h: d.box.h * scale }, false)
+      change(d.index, resizedBox(d.box, d.box.rotation, dx, dy, MIN_SIZE), false)
+    } else {
+      // Turns about the centre of the layer's box, which sits inside the stage's border
+      const centre = {
+        x: size.left + area.clientLeft + (d.box.x + d.box.w / 2) * area.clientWidth,
+        y: size.top + area.clientTop + (d.box.y + d.box.h / 2) * area.clientHeight,
+      }
+      const rotation = rotatedBy(d.box.rotation, centre, { x: d.px, y: d.py }, { x: event.clientX, y: event.clientY })
+      change(d.index, { rotation }, false)
     }
   }
 
@@ -648,8 +676,8 @@ export default function LayersPage() {
                 <span className={notice ? styles.notice : styles.hint} role="status">
                   {notice ??
                     (arrangeOnly
-                      ? 'This act is drawn: its layers can be moved, resized, reordered and hidden'
-                      : 'Drag to move · drag the corner to resize · arrow keys nudge')}
+                      ? 'This act is drawn: its layers can be moved, resized, rotated, flipped, reordered and hidden'
+                      : 'Drag to move · drag the corner to resize · drag the round handle to rotate · click the flip button beside it to flip · arrow keys nudge')}
                 </span>
                 <div className={styles.tools}>
                   <Button onClick={undo} disabled={undoCount === 0} title="Undo (Ctrl+Z)">
@@ -658,7 +686,9 @@ export default function LayersPage() {
                   <Button onClick={redo} disabled={redoCount === 0} title="Redo (Ctrl+Y)">
                     ↷ Redo
                   </Button>
-                  <Button onClick={() => commit(layers.map((l) => ({ ...l, ...l.start, hidden: false })))}>
+                  <Button
+                    onClick={() => commit(layers.map((l) => ({ ...l, ...l.start, rotation: 0, flipped: false, hidden: false })))}
+                  >
                     Reset
                   </Button>
                   {!arrangeOnly && <Button onClick={splitAgain}>Split again</Button>}
@@ -683,7 +713,7 @@ export default function LayersPage() {
                   ref={stage}
                   className={styles.stage}
                   tabIndex={0}
-                  aria-label="The scene: drag a layer to move it, drag its corner to resize it, arrow keys nudge it"
+                  aria-label="The scene: drag a layer to move it, drag its corner to resize it, drag the round handle above it to rotate it, click the flip button beside it to flip it, arrow keys nudge it"
                   onPointerDown={() => setSelected(null)}
                   onKeyDown={nudge}
                 >
@@ -692,7 +722,13 @@ export default function LayersPage() {
                       <div
                         key={l.name + i}
                         className={`${styles.layer} ${i === 0 ? styles.background : ''} ${selected === i ? styles.selected : ''}`}
-                        style={{ left: percent(l.x), top: percent(l.y), width: percent(l.w), height: percent(l.h) }}
+                        style={{
+                          left: percent(l.x),
+                          top: percent(l.y),
+                          width: percent(l.w),
+                          height: percent(l.h),
+                          transform: l.rotation ? `rotate(${l.rotation}deg)` : undefined,
+                        }}
                         onPointerDown={(e) => startDrag(e, i, 'move')}
                         onPointerMove={moveDrag}
                         onPointerUp={endDrag}
@@ -703,7 +739,31 @@ export default function LayersPage() {
                           alt={l.name}
                           draggable={false}
                           className={pixelStyle ? styles.pixel : undefined}
+                          style={l.flipped ? { transform: 'scaleX(-1)' } : undefined}
                         />
+                        {selected === i && i > 0 && (
+                          <span
+                            className={styles.turn}
+                            aria-hidden="true"
+                            onPointerDown={(e) => startDrag(e, i, 'rotate')}
+                            onPointerMove={moveDrag}
+                            onPointerUp={endDrag}
+                            onPointerCancel={endDrag}
+                          />
+                        )}
+                        {selected === i && i > 0 && (
+                          // A plain click: its pointer-down must not start a move or deselect the layer
+                          <button
+                            type="button"
+                            className={styles.flip}
+                            aria-label={`Flip ${l.name}`}
+                            title="Flip left to right"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={() => change(i, { flipped: !l.flipped })}
+                          >
+                            <FlipIcon />
+                          </button>
+                        )}
                         {selected === i && (
                           <span
                             className={styles.handle}
@@ -862,6 +922,35 @@ function EyeIcon({ open }: { open: boolean }) {
       ) : (
         <path d="M0 6h1v1H0zM1 5h1v1H1zM7 1h1v1H7zM8 0h1v1H8zM2 4h1v1H2zM3 3h1v1H3zM5 3h1v1H5zM6 2h1v1H6zM4 3h1v1H4z" />
       )}
+    </svg>
+  )
+}
+
+/** A solid and an outlined pixel triangle on either side of a dashed line: the picture turned over. */
+function FlipIcon() {
+  return (
+    <svg width="22" height="18" viewBox="0 0 11 9" shapeRendering="crispEdges" aria-hidden="true" fill="currentColor">
+      {/* The solid triangle, pointing left */}
+      <rect x="3" y="1" width="1" height="1" />
+      <rect x="2" y="2" width="2" height="1" />
+      <rect x="1" y="3" width="3" height="1" />
+      <rect x="0" y="4" width="4" height="1" />
+      <rect x="1" y="5" width="3" height="1" />
+      <rect x="2" y="6" width="2" height="1" />
+      <rect x="3" y="7" width="1" height="1" />
+      {/* The outlined one, pointing right */}
+      <rect x="7" y="1" width="1" height="7" />
+      <rect x="8" y="2" width="1" height="1" />
+      <rect x="9" y="3" width="1" height="1" />
+      <rect x="10" y="4" width="1" height="1" />
+      <rect x="9" y="5" width="1" height="1" />
+      <rect x="8" y="6" width="1" height="1" />
+      {/* The dashed line between them */}
+      <rect x="5" y="0" width="1" height="1" />
+      <rect x="5" y="2" width="1" height="1" />
+      <rect x="5" y="4" width="1" height="1" />
+      <rect x="5" y="6" width="1" height="1" />
+      <rect x="5" y="8" width="1" height="1" />
     </svg>
   )
 }

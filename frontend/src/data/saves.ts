@@ -29,6 +29,10 @@ export type LayerSave = {
   dx: number
   dy: number
   scale: number
+  /** Turned clockwise about its centre, in degrees; a save from before rotation has none, which counts as 0 */
+  rotation?: number
+  /** Mirrored left to right, in the layer's own frame (before it is turned); a save from before flip has none, which counts as not flipped */
+  flipped?: boolean
   hidden: boolean
   /** The repaint instructions this layer went through, oldest first */
   edits?: string[]
