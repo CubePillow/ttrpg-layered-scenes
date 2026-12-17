@@ -13,6 +13,8 @@ export type ExportLayer = {
   h: number
   /** Turned clockwise about the centre of its box, in degrees */
   rotation: number
+  /** Mirrored left to right in its own frame, before it is turned */
+  flipped: boolean
   hidden: boolean
 }
 
@@ -43,10 +45,11 @@ async function draw(layers: ExportLayer[], size: Size, pixelStyle: boolean) {
     const picture = await loadImage(layer.image)
     const w = layer.w * size.width
     const h = layer.h * size.height
-    // Turned about the centre of its box, as on the stage
+    // Turned about the centre of its box, as on the stage; a flip is applied first, so it stays in the layer's own frame
     context.save()
     context.translate(layer.x * size.width + w / 2, layer.y * size.height + h / 2)
     context.rotate((layer.rotation * Math.PI) / 180)
+    if (layer.flipped) context.scale(-1, 1)
     context.drawImage(picture, -w / 2, -h / 2, w, h)
     context.restore()
   }
