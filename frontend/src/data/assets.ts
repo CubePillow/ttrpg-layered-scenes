@@ -135,3 +135,19 @@ export function withoutAssets(text: string, assets: Asset[]): string {
 
 /** Words the painter gets when heroes are left out, so it does not draw other people in their place */
 export const NO_PEOPLE = 'no people'
+
+/** Words that say nothing to draw on their own: little words and common verbs ("sits", "is", "looks") */
+const NOT_A_THING = new Set(
+  (
+    'a an the and or but with of in on at to by for from into onto under over near next is are was were be been ' +
+    'it its he she they them his her their there here this that then now very just also still ' +
+    'sit sits sat sitting stand stands stood standing walk walks walked walking run runs ran running look looks ' +
+    'looked looking lie lies lay lying sleep sleeps slept sleeping wait waits waited waiting rest rests rested ' +
+    'resting smile smiles smiled hold holds held holding go goes went going come comes came coming see sees saw ' +
+    'has have had do does did says said quietly slowly together alone'
+  ).split(' '),
+)
+
+/** Whether a text still names something to draw, besides the assets taken out of it */
+export const hasSceneLeft = (text: string) =>
+  (text.toLowerCase().match(/[a-z']+/g) ?? []).some((w) => w.length > 1 && !NOT_A_THING.has(w))

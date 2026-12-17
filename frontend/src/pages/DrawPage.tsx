@@ -13,7 +13,7 @@ import AiSummary from '../components/draw/AiSummary'
 import { editStory, splitStory, storyText } from '../data/story'
 import HeroLooks from '../components/heroes/HeroLooks'
 import { heroClass } from '../data/heroes'
-import { assetPieces, forText, library, NO_PEOPLE, withoutAssets, type Asset } from '../data/assets'
+import { assetPieces, forText, hasSceneLeft, library, NO_PEOPLE, withoutAssets, type Asset } from '../data/assets'
 import styles from './DrawPage.module.css'
 
 const CANDIDATES = 3
@@ -62,7 +62,6 @@ export default function DrawPage() {
         ...(l.removed ?? []).map((name) => `${name}: removed`),
       ]) ?? []
   const summary = save ? promptOfAct(save) : null
-  /** The prompt the painter gets; null while the AI summary is chosen but not made yet */
   /**
    * Assets the act names (a hero, a kept cat) are not drawn again: the scene is drawn without them and they are put
    * in from the assets on the layers page, as they look there. A player can click one to have it drawn anyway.
@@ -74,6 +73,10 @@ export default function DrawPage() {
   const leftOut = named.filter((a) => !drawAnyway.includes(a.id))
   const painted = (text: string) => withoutAssets(text, leftOut)
   const paintExtras = leftOut.some((a) => a.kind === 'hero') ? [...extras, NO_PEOPLE] : extras
+  /** Every word the painter would read comes from the assets: there is no scene left to draw */
+  const readText = source === 'ai' ? (summary?.text ?? '') : actText
+  const nothingLeft = leftOut.length > 0 && readText.trim() !== '' && !hasSceneLeft(painted(readText))
+  /** The prompt the painter gets; null while the AI summary is chosen but not made yet */
   const prompt =
     source === 'ai'
       ? summary?.text.trim()
@@ -183,7 +186,7 @@ export default function DrawPage() {
 
   const draw = async () => {
     const text = prompt
-    if (!text || !actText.trim() || drawing) return
+    if (!text || !actText.trim() || drawing || nothingLeft) return
     const first = randomSeed()
     setError(null)
     setDrawing(true)
@@ -214,6 +217,8 @@ export default function DrawPage() {
   }
 
   const words = wordCount(prompt ?? '')
+  /** The words that describe the scene, without the locked look the prompt starts with */
+  const sceneWords = Math.max(0, words - wordCount(BASE_LOOK))
   const storyLink = id ? `/story?save=${encodeURIComponent(id)}` : '/saves'
 
   return (
@@ -311,6 +316,11 @@ export default function DrawPage() {
                   </>
                 )}
                 {extras.length > 0 && <p className={styles.small}>Repaints, added at the end: {extras.join(', ')}</p>}
+                {nothingLeft && (source === 'text' || summary?.text.trim()) && (
+                  <p className={styles.nothingLeft} role="status">
+                    Nothing new to draw. Write something new for the scene (e.g. "a big tree"), or pick Draw new.
+                  </p>
+                )}
                 {leftOut.length > 0 && (source === 'text' || summary?.text.trim()) && (
                   <p className={styles.reads} aria-label="What the painter reads">
                     <span className={styles.small}>Painter reads: </span>
@@ -363,8 +373,9 @@ export default function DrawPage() {
                 {prompt && (
                   <div className={styles.promptFoot}>
                     <span className={words > PROMPT_WORDS ? styles.tooLong : undefined}>
-                      {words} words in all
-                      {words > PROMPT_WORDS && ` · the model only reads about the first ${PROMPT_WORDS}`}
+                      {sceneWords} {sceneWords === 1 ? 'word' : 'words'} for the scene · {words} of about {PROMPT_WORDS}{' '}
+                      with the look
+                      {words > PROMPT_WORDS && ' · the rest is not read'}
                     </span>
                   </div>
                 )}
@@ -374,8 +385,14 @@ export default function DrawPage() {
                 <Button href={storyLink}>Back</Button>
                 <Button
                   variant="primary"
-                  disabled={!prompt || !actText.trim() || drawing || summarizing}
-                  title={prompt ? undefined : 'Summarize with AI first, or draw from the act text'}
+                  disabled={!prompt || !actText.trim() || drawing || summarizing || nothingLeft}
+                  title={
+                    nothingLeft
+                      ? 'Only assets are named: write something new for the scene, or pick Draw new'
+                      : prompt
+                        ? undefined
+                        : 'Summarize with AI first, or draw from the act text'
+                  }
                   onClick={draw}
                 >
                   <span className={drawing ? styles.rolling : undefined} aria-hidden="true">

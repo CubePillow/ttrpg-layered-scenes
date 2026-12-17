@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { forText, library, textWords, withoutProp, withProp, withoutAssets, assetPieces, type Asset } from './assets'
+import {
+  forText,
+  library,
+  textWords,
+  withoutProp,
+  withProp,
+  withoutAssets,
+  assetPieces,
+  hasSceneLeft,
+  type Asset,
+} from './assets'
 import type { Save } from './saves'
 
 const save = (play: Save['play']): Save => ({
@@ -123,5 +133,18 @@ describe('withoutAssets', () => {
 
   it('keeps words that only start like a name', () => {
     expect(withoutAssets('A category of trees.', [cat])).toBe('A category of trees.')
+  })
+})
+
+describe('hasSceneLeft', () => {
+  it('sees nothing to draw when only verbs and little words are left', () => {
+    expect(hasSceneLeft('sits.')).toBe(false)
+    expect(hasSceneLeft('and is sitting quietly')).toBe(false)
+    expect(hasSceneLeft('')).toBe(false)
+  })
+
+  it('sees a scene when a thing or a place is left', () => {
+    expect(hasSceneLeft('sits under a big tree')).toBe(true)
+    expect(hasSceneLeft('a river at night')).toBe(true)
   })
 })
