@@ -38,6 +38,8 @@ export type LayerSave = {
   hidden: boolean
   /** The repaint instructions this layer went through, oldest first */
   edits?: string[]
+  /** The asset picture the layer shows, if it came from the assets or was kept to them */
+  asset?: string
   /** What was cut from this layer or out of another to make it ("part removed", "cut out of fox"), which the act's text and prompt mention */
   cuts?: string[]
   /** On the background only: the layers deleted from this act, which the act's text and prompt mention as removed */
@@ -63,7 +65,23 @@ export const actStart = (play: PlaySave | null | undefined, number: number) =>
 /** Where the act being played stands: still being written, or drawn */
 export type ActState = 'writing' | 'drawn'
 
+/** The step of the act a story was left at, where Load story opens it again */
+export type Stage = 'write' | 'draw' | 'split' | 'layers'
+
+/** The picture picked on the drawing page, kept so the Split step opens with it again */
+export type PickedSave = {
+  act: number
+  seed: number
+  prompt: string
+  pictureId: string
+  assets?: { id: string; pictureId: string }[]
+}
+
 export type PlaySave = {
+  /** The step of the act being played that was open last */
+  stage?: Stage
+  /** The picture picked for the act being played */
+  picked?: PickedSave
   /** The act being played, from 1 */
   act?: number
   /** Kept for saves from before acts */

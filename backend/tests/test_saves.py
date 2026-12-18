@@ -45,6 +45,8 @@ def test_the_list_shows_title_style_heroes_and_progress():
         ("playing", {"act": 1, "actState": "writing", "story": []}, "Act 1 · Writing"),
         ("playing", {"act": 4, "actState": "drawn"}, "Act 4 · Drawn"),
         ("playing", {"act": 4, "actState": "lost"}, "Playing"),
+        ("playing", {"act": 2, "actState": "writing", "stage": "split"}, "Act 2 · Split"),
+        ("playing", {"act": 2, "actState": "drawn", "stage": "layers"}, "Act 2 · Layers"),
     ],
 )
 def test_progress_follows_the_phase(phase, play, progress):

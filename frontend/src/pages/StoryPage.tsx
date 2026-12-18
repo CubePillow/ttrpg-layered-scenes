@@ -61,8 +61,14 @@ export default function StoryPage() {
       setMissing(true)
       return
     }
-    loadSave(id.current).then((loaded) => {
+    loadSave(id.current).then((found) => {
+      let loaded = found
       if (!loaded) return setMissing(true)
+      // This is where the story was left, for Load story
+      if (loaded.play && loaded.play.stage !== 'write') {
+        loaded = { ...loaded, play: { ...loaded.play, stage: 'write' } }
+        storeSave(id.current!, loaded).catch(() => undefined)
+      }
       setSave(loaded)
       setGmDirection(loaded.play?.gmDirection ?? '')
       setStory(loaded.play?.story ?? [])
@@ -191,6 +197,7 @@ export default function StoryPage() {
 
   return (
     <Frame
+      save={save}
       actions={
         <>
           <SettingsMenu settings={settingsOf(save)} onChange={changeSettings} />
@@ -420,14 +427,14 @@ function BrushIcon() {
   )
 }
 
-function Frame({ actions, children }: { actions?: ReactNode; children: ReactNode }) {
+function Frame({ actions, children, save }: { actions?: ReactNode; children: ReactNode; save?: Save | null }) {
   return (
     <div className={styles.page}>
       <PixelScene highlight={null} className={styles.scene} />
       <div className={styles.shade} />
       <main className={styles.content}>
         <div className={styles.topBar}>
-          <ActSteps current={0} />
+          <ActSteps current={0} save={save} saveId={saveId()} />
           <div className={styles.topActions}>
             <Button href="/">Home</Button>
             <MusicToggle />

@@ -5,10 +5,12 @@ type Props = {
   steps: string[]
   /** Index of the current step */
   current: number
+  /** A page for each step, to open it; null (or none) for a step that cannot be opened */
+  links?: (string | null)[]
 }
 
 /** Shows how far along a multi-step flow the player is. */
-export default function StepTrail({ steps, current }: Props) {
+export default function StepTrail({ steps, current, links }: Props) {
   return (
     <ol className={styles.trail}>
       {steps.map((step, i) => (
@@ -18,7 +20,13 @@ export default function StepTrail({ steps, current }: Props) {
           aria-current={i === current ? 'step' : undefined}
         >
           <span className={styles.marker} aria-hidden="true" />
-          {step}
+          {links?.[i] && i !== current ? (
+            <a className={styles.link} href={links[i]!} title={`Open ${step}`}>
+              {step}
+            </a>
+          ) : (
+            step
+          )}
         </li>
       ))}
     </ol>

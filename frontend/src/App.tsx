@@ -1,3 +1,4 @@
+import ResumePage from './pages/ResumePage'
 import { useUiFeedback } from './audio/useUiFeedback'
 import CornerDock from './components/dock/CornerDock'
 import DrawPage from './pages/DrawPage'
@@ -23,6 +24,8 @@ export default function App() {
     page = <LayersPage />
   } else if (path === '/draw') {
     page = <DrawPage />
+  } else if (path === '/play') {
+    page = <ResumePage />
   } else if (path === '/story') {
     page = <StoryPage />
   } else {
