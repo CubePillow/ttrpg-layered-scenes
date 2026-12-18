@@ -471,3 +471,87 @@
   flex: none;
   image-rendering: pixelated;
 }
+
+/* A folder: the cover's count opens it; its pictures then sit on a row of their own below */
+.count {
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+  padding: 0 3px;
+  border: 1px solid var(--border);
+  background: #120e1c;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.6rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.count:hover {
+  border-color: var(--accent);
+}
+
+.folder {
+  display: flex;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  gap: 6px;
+  padding: 6px;
+  border: 2px dashed var(--border);
+  background: var(--panel);
+}
+
+.mentionedFolder {
+  border-color: var(--accent);
+}
+
+.thumb {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 2px;
+  border: 2px solid var(--border);
+  background: var(--panel-2);
+  cursor: pointer;
+}
+
+.thumb img {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+/* The picture the folder uses (the cover): a tick; the pictures in the scene are lit instead */
+.thumb {
+  position: relative;
+}
+
+.inUse::after {
+  content: '✓';
+  position: absolute;
+  bottom: 1px;
+  left: 2px;
+  font-size: 0.6rem;
+  line-height: 1;
+  color: var(--accent);
+  text-shadow: 0 0 2px #000;
+}
+
+.small {
+  width: 14px;
+  height: 14px;
+  font-size: 0.55rem;
+  line-height: 1;
+}
+
+/* A picture of the folder that is in the scene: lit like the assets the act names */
+.onStage {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+  animation: named 1.6s ease-in-out 2;
+}
+
+/* A picture in the scene that is not in the folder yet */
+.notKept {
+  border-style: dashed;
+}

@@ -5,7 +5,16 @@ import { heroLookPrompt, LOOK_CHOICES } from '../../data/heroLook'
 import HeroPortrait from '../party/HeroPortrait'
 import { storeSave, type Save } from '../../data/saves'
 import { useKaggleHost } from '../dock/heroTab'
-import { forText, library, withoutProp, type Asset } from '../../data/assets'
+import {
+  forText,
+  library,
+  withChosenPicture,
+  withoutItem,
+  withoutPicture,
+  withoutProp,
+  type Asset,
+} from '../../data/assets'
+import type { PlaySave } from '../../data/saves'
 import { type Hero } from '../../data/heroes'
 import styles from './HeroLooks.module.css'
 
@@ -24,6 +33,18 @@ type Props = {
   onChange: (save: Save) => void
   /** The act's text, on a page that has one: the assets it names are shown first */
   actText?: string
+  /** Names the act's text has but the scene no longer does (their layer was deleted): not shown as in this act */
+  gone?: string[]
+  /** Names of the layers in the scene: an asset of that name is in this act too, whichever picture of it is used */
+  inScene?: string[]
+  /** The asset pictures shown in the scene: each is marked in its folder */
+  scenePictures?: string[]
+  /** Layers in the scene that are no folder's picture (split out of the drawing), by name: shown lit in their folder */
+  sceneOnly?: { name: string; image: string; index: number }[]
+  /** Keeps a layer of the scene (one of `sceneOnly`) in its folder */
+  onPickLayer?: (index: number) => void
+  /** Takes a layer of the scene (one of `sceneOnly`) out of its folder, leaving it in the scene */
+  onDropLayer?: (index: number) => void
   /**
    * What clicking an asset does on this page: write its name into the text, add it to the prompt, add it to the
    * scene. Dragging does the same where it is dropped (`textOf` is the text a drag carries into a text field).
@@ -45,7 +66,22 @@ type Props = {
  * A small window that can be folded away: each hero gets a few drawn looks on a transparent background, and the
  * players pick one. It starts by itself for heroes without a look; the drawing goes on while the window is folded.
  */
-export default function HeroLooks({ saveId, save, onChange, actText, onUse, useHint, textOf, adding = null }: Props) {
+export default function HeroLooks({
+  saveId,
+  save,
+  onChange,
+  actText,
+  gone,
+  inScene,
+  scenePictures,
+  sceneOnly,
+  onPickLayer,
+  onDropLayer,
+  onUse,
+  useHint,
+  textOf,
+  adding = null,
+}: Props) {
   const party = save.setup.party
   const looks = save.play?.heroLooks ?? {}
   const missing = party.filter((h) => !looks[h.id])
@@ -147,10 +183,13 @@ export default function HeroLooks({ saveId, save, onChange, actText, onUse, useH
     setSaving(null)
   }
 
-  /** Takes a kept prop out of the library */
-  const forget = async (asset: Asset) => {
+  /** Folders opened or shut by hand; one the act names opens by itself */
+  const [folders, setFolders] = useState<Record<string, boolean>>({})
+
+  /** Keeps a change to the props */
+  const changeProps = async (change: (play: PlaySave | null, id: string) => PlaySave, asset: Asset) => {
     const now = latest.current
-    const next: Save = { ...now, play: withoutProp(now.play, asset.id.slice('prop:'.length)) }
+    const next: Save = { ...now, play: change(now.play, asset.id.slice('prop:'.length)) }
     try {
       await storeSave(saveId, next)
       latest.current = next
@@ -160,19 +199,112 @@ export default function HeroLooks({ saveId, save, onChange, actText, onUse, useH
     }
   }
 
+  /** Takes a kept prop, its whole folder, out of the library */
+  const forget = (asset: Asset) => changeProps(withoutProp, asset)
+
   const waiting = Object.values(choices)
     .flat()
     .filter((c) => !c.image).length
   const status = working ? `${waiting} left` : missing.length ? `${missing.length} to choose` : null
 
   const all = forText(library(save), actText ?? '')
-  const named = actText ? all.filter((a) => a.mentioned).map((a) => a.asset) : []
+  const named = actText
+    ? all
+        .filter(
+          (a) =>
+            (a.mentioned && !gone?.includes(a.asset.name.toLowerCase())) ||
+            inScene?.includes(a.asset.name.toLowerCase()),
+        )
+        .map((a) => a.asset)
+    : []
   const shownFirst = new Set(named.map((a) => a.id))
   const props = all.filter((a) => a.asset.kind === 'prop' && !shownFirst.has(a.asset.id)).map((a) => a.asset)
   const heroAsset = (hero: Hero) => all.find((a) => a.asset.hero?.id === hero.id)?.asset
 
   /** One asset: drag it onto the scene, or click it on the layers page; ↻ new looks for a hero, × forget a prop */
-  const cell = (asset: Asset, mentioned = false) => (
+  const cell = (asset: Asset, mentioned = false) => {
+    const extra =
+      asset.kind === 'prop' ? (sceneOnly ?? []).filter((l) => l.name.toLowerCase() === asset.name.toLowerCase()) : []
+    const many = asset.pictures.length + extra.length > 1
+    // A folder opened by hand stays open down to its last picture, so each can be removed there; removing the last
+    // removes the folder
+    const shown = folders[asset.id] ?? (many && mentioned)
+    return [
+      cover(asset, mentioned, many, shown, extra),
+      shown && (
+        <div
+          key={`${asset.id}-folder`}
+          className={`${styles.folder} ${mentioned ? styles.mentionedFolder : ''}`}
+          role="group"
+          aria-label={`${asset.name}: every picture`}
+        >
+          {asset.pictures.map((picture, i) => (
+            <span key={picture} className={styles.cell}>
+              <button
+                type="button"
+                className={`${styles.thumb} ${picture === asset.pictureId ? styles.inUse : ''} ${scenePictures?.includes(picture) ? styles.onStage : ''}`}
+                draggable
+                aria-pressed={picture === asset.pictureId}
+                aria-label={`${asset.name} ${i + 1}`}
+                title={`${asset.name} ${i + 1}${scenePictures?.includes(picture) ? ' · in the scene' : ''} · click to use this one${useHint ? ' · or drag it in' : ''}`}
+                onDragStart={(event) => {
+                  event.dataTransfer.setData('text/asset-id', asset.id)
+                  event.dataTransfer.setData('text/asset-picture', picture)
+                  event.dataTransfer.setData('text/plain', textOf ? textOf(asset) : asset.name)
+                }}
+                onClick={() => void changeProps((play, id) => withChosenPicture(play, id, picture), asset)}
+              >
+                <img src={pictureUrl(picture)} alt="" draggable={false} />
+              </button>
+              <button
+                type="button"
+                className={`${styles.corner} ${styles.small}`}
+                aria-label={`Remove ${asset.name} ${i + 1}`}
+                title="Remove this picture"
+                onClick={() => {
+                  // That item alone, by its own id
+                  const item = asset.items?.[i]?.id
+                  void changeProps(
+                    (play, id) => (item ? withoutItem(play, item) : withoutPicture(play, id, picture)),
+                    asset,
+                  )
+                }}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          {extra.map((l) => (
+            // In the scene, split out of the drawing, but not kept in this folder (yet)
+            <span key={`layer-${l.index}`} className={styles.cell}>
+              <button
+                key={`layer-${l.index}`}
+                type="button"
+                className={`${styles.thumb} ${styles.onStage} ${styles.notKept}`}
+                aria-label={`${asset.name} in the scene, not kept`}
+                title={`${asset.name} in the scene (split from the drawing) · click to add it to the folder`}
+                onClick={() => onPickLayer?.(l.index)}
+              >
+                <img src={l.image} alt="" draggable={false} />
+              </button>
+              <button
+                type="button"
+                className={`${styles.corner} ${styles.small}`}
+                aria-label={`Take ${asset.name} in the scene out of the folder`}
+                title="Not for the assets: take it out of the folder (it stays in the scene)"
+                onClick={() => onDropLayer?.(l.index)}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      ),
+    ]
+  }
+
+  /** The folder's cover: the picture in use, with how many there are */
+  const cover = (asset: Asset, mentioned: boolean, many: boolean, shown: boolean, extra: unknown[] = []) => (
     <div key={asset.id} className={styles.cell}>
       <button
         type="button"
@@ -189,6 +321,18 @@ export default function HeroLooks({ saveId, save, onChange, actText, onUse, useH
         <img src={pictureUrl(asset.pictureId)} alt={asset.name} draggable={false} />
         <span>{adding === asset.id ? 'Adding…' : asset.name}</span>
       </button>
+      {(many || shown) && (
+        <button
+          type="button"
+          className={styles.count}
+          aria-expanded={shown}
+          aria-label={`${shown ? 'Close' : 'Open'} ${asset.name}: ${asset.pictures.length + extra.length} pictures`}
+          title={shown ? 'Close the folder' : `${asset.pictures.length + extra.length} pictures: open to choose`}
+          onClick={() => setFolders((all) => ({ ...all, [asset.id]: !shown }))}
+        >
+          {shown ? '▾' : '▸'} {asset.pictures.length + extra.length}
+        </button>
+      )}
       {asset.hero ? (
         <button
           type="button"
@@ -205,7 +349,7 @@ export default function HeroLooks({ saveId, save, onChange, actText, onUse, useH
           type="button"
           className={styles.corner}
           aria-label={`Remove ${asset.name} from the assets`}
-          title="Remove from the assets"
+          title={many ? 'Remove the folder and all its pictures' : 'Remove from the assets'}
           onClick={() => void forget(asset)}
         >
           ×

@@ -5,6 +5,9 @@ import {
   textWords,
   withoutProp,
   withProp,
+  withChosenPicture,
+  withoutItem,
+  withoutPicture,
   withoutAssets,
   assetPieces,
   hasSceneLeft,
@@ -91,9 +94,57 @@ describe('finding assets in the act text', () => {
 })
 
 describe('keeping props', () => {
-  it('adds a prop, replacing one with the same name', () => {
+  it('keeps each item with its own id, in the folder of its name', () => {
     const once = withProp({ assets: [{ id: 'a1', name: 'Cat', pictureId: 'old' }] }, 'cat', 'new', 'a2')
-    expect(once.assets).toEqual([{ id: 'a2', name: 'cat', pictureId: 'new' }])
+    expect(once.assets).toEqual([
+      { id: 'a1', name: 'Cat', pictureId: 'old' },
+      { id: 'a2', name: 'cat', pictureId: 'new' },
+    ])
+    const [cat] = library(save(once)).filter((a) => a.kind === 'prop')
+    // One folder: the newest is its cover
+    expect(cat).toMatchObject({ id: 'prop:a1', pictureId: 'new', pictures: ['old', 'new'] })
+    expect(cat.items?.map((x) => x.id)).toEqual(['a1', 'a2'])
+  })
+
+  it('chooses the cover of a folder, and removes items one at a time until the folder goes', () => {
+    const play = {
+      assets: [
+        { id: 'a1', name: 'tree', pictureId: 't1' },
+        { id: 'a2', name: 'tree', pictureId: 't2' },
+        { id: 'a3', name: 'tree', pictureId: 't3' },
+        { id: 'b1', name: 'cat', pictureId: 'c1' },
+      ],
+    }
+    expect(withChosenPicture(play, 'a1', 't1').assets?.map((x) => x.id)).toEqual(['a2', 'a3', 'b1', 'a1'])
+    const less = withoutPicture(play, 'a1', 't2') // Only that item: the others and the cat stay
+    expect(less.assets?.map((x) => x.id)).toEqual(['a1', 'a3', 'b1'])
+    expect(withoutPicture(withoutPicture(less, 'a1', 't1'), 'a3', 't3').assets?.map((x) => x.id)).toEqual(['b1'])
+  })
+
+  it('removes one item by its own id, even when two items have the same picture', () => {
+    const play = {
+      assets: [
+        { id: 'a1', name: 'tree', pictureId: 't1' },
+        { id: 'a2', name: 'tree', pictureId: 't1' },
+        { id: 'a3', name: 'tree', pictureId: 't2' },
+      ],
+    }
+    expect(withoutItem(play, 'a1').assets?.map((x) => x.id)).toEqual(['a2', 'a3'])
+  })
+
+  it('reads an older folder entry as one item per picture', () => {
+    const old = { assets: [{ id: 'a1', name: 'tree', pictureId: 't2', pictures: ['t1', 't2', 't3'] }] }
+    const [tree] = library(save(old))
+    expect(tree.pictures).toEqual(['t1', 't3', 't2'])
+    expect(withoutPicture(old, 'a1', 't3').assets).toEqual([
+      { id: 'a1', name: 'tree', pictureId: 't1' },
+      { id: 'a1-t2', name: 'tree', pictureId: 't2' },
+    ])
+  })
+
+  it('reads a save from before folders as a folder of one', () => {
+    const one = library(save({ assets: [{ id: 'a1', name: 'cat', pictureId: 'p' }] }))
+    expect(one[0].pictures).toEqual(['p'])
   })
 
   it('removes a prop', () => {
@@ -107,9 +158,17 @@ describe('withoutAssets', () => {
     kind: 'hero',
     name: 'Felando',
     pictureId: 'p',
+    pictures: ['p'],
     words: ['felando', 'wizard'],
   } satisfies Asset
-  const cat = { id: 'prop:c', kind: 'prop', name: 'cat', pictureId: 'q', words: ['cat'] } satisfies Asset
+  const cat = {
+    id: 'prop:c',
+    kind: 'prop',
+    name: 'cat',
+    pictureId: 'q',
+    pictures: ['q'],
+    words: ['cat'],
+  } satisfies Asset
 
   it('leaves a hero out, so only the rest is drawn', () => {
     expect(withoutAssets('Felando sits under a tree.', [felando])).toBe('sits under a tree.')

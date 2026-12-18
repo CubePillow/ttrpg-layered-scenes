@@ -11,15 +11,25 @@
 import { heroClass, type Hero } from './heroes'
 import type { PlaySave, Save } from './saves'
 
-/** A prop kept in the save: a layer the players want again */
-export type AssetSave = { id: string; name: string; pictureId: string }
+/**
+ * One kept item in the save: a layer the players want again, with its own id. Items of the same name show as one
+ * folder ("tree": an oak, a pine, an autumn tree); the newest is the folder's cover, the one used when the folder is
+ * dragged in. A save from before items had their own id kept a folder as one entry with `pictures`: it is read as
+ * one item per picture.
+ */
+export type AssetSave = { id: string; name: string; pictureId: string; pictures?: string[] }
 
 export type Asset = {
   /** "hero:<hero id>" or "prop:<asset id>" */
   id: string
   kind: 'hero' | 'prop'
   name: string
+  /** The picture in use: the folder's cover */
   pictureId: string
+  /** Every picture of the folder, oldest first, the cover last; a hero has just its look */
+  pictures: string[]
+  /** The kept items of the folder, each with its own id, in the order of `pictures` (none for a hero) */
+  items?: { id: string; pictureId: string }[]
   /** The words that find it in a text, in lower case */
   words: string[]
   hero?: Hero
@@ -42,15 +52,24 @@ export function library(save: Save | null): Asset[] {
       kind: 'hero',
       name: h.name,
       pictureId: looks[h.id],
+      pictures: [looks[h.id]],
       words: [...wordsOfName(h.name), ...wordsOfName(heroClass(h).name)],
       hero: h,
     }))
-  const props: Asset[] = (save.play?.assets ?? []).map((a) => ({
-    id: `prop:${a.id}`,
+  // One folder per name, where its first item was; its id is that item's
+  const folders = new Map<string, AssetSave[]>()
+  for (const item of itemsOf(save.play)) {
+    const key = item.name.toLowerCase()
+    folders.set(key, [...(folders.get(key) ?? []), item])
+  }
+  const props: Asset[] = [...folders.values()].map((items) => ({
+    id: `prop:${items[0].id}`,
     kind: 'prop',
-    name: a.name,
-    pictureId: a.pictureId,
-    words: wordsOfName(a.name),
+    name: items[0].name,
+    pictureId: items[items.length - 1].pictureId,
+    pictures: items.map((x) => x.pictureId),
+    items: items.map((x) => ({ id: x.id, pictureId: x.pictureId })),
+    words: wordsOfName(items[0].name),
   }))
   return [...heroes, ...props]
 }
@@ -76,17 +95,65 @@ export function forText(assets: Asset[], text: string): { asset: Asset; mentione
   return [...marked.filter((m) => m.mentioned), ...marked.filter((m) => !m.mentioned)]
 }
 
-/** The play part of a save with one more prop kept; a prop of the same name is replaced by the new picture */
-export function withProp(play: PlaySave | null, name: string, pictureId: string, id: string): PlaySave {
-  const current = play ?? {}
-  const others = (current.assets ?? []).filter((a) => a.name.toLowerCase() !== name.toLowerCase())
-  return { ...current, assets: [...others, { id, name, pictureId }] }
+/**
+ * The kept items, one per picture: an entry of an older save that held a folder (`pictures`) becomes one item per
+ * picture, its first keeping the entry's id, the one that was in use last (the cover)
+ */
+function itemsOf(play: PlaySave | null | undefined): AssetSave[] {
+  return (play?.assets ?? []).flatMap((a) => {
+    if (!a.pictures || a.pictures.length === 0) return [{ id: a.id, name: a.name, pictureId: a.pictureId }]
+    const all = a.pictures.includes(a.pictureId) ? a.pictures : [...a.pictures, a.pictureId]
+    const ordered = [...all.filter((p) => p !== a.pictureId), a.pictureId]
+    return ordered.map((pictureId, k) => ({ id: k === 0 ? a.id : `${a.id}-${pictureId}`, name: a.name, pictureId }))
+  })
 }
 
-/** The play part of a save without one prop */
+/** The folder (by its id, a prop asset id without "prop:") an item's name belongs to: its items' names */
+const folderName = (items: AssetSave[], id: string) => items.find((x) => x.id === id)?.name.toLowerCase()
+
+const withItems = (play: PlaySave | null, items: AssetSave[]): PlaySave => ({ ...(play ?? {}), assets: items })
+
+/** The play part of a save with one more kept item, with its own id; one of the same name goes in that folder, as its cover */
+export function withProp(play: PlaySave | null, name: string, pictureId: string, id: string): PlaySave {
+  return withItems(play, [...itemsOf(play), { id, name, pictureId }])
+}
+
+/** The play part of a save with another item of a folder as its cover (moved last) */
+export function withChosenPicture(play: PlaySave | null, id: string, pictureId: string): PlaySave {
+  const items = itemsOf(play)
+  const name = folderName(items, id)
+  const chosen = items.find((x) => x.name.toLowerCase() === name && x.pictureId === pictureId)
+  if (!chosen) return withItems(play, items)
+  return withItems(play, [...items.filter((x) => x !== chosen), chosen])
+}
+
+/** The play part of a save without one kept item, by its own id: the others of its folder stay */
+export function withoutItem(play: PlaySave | null, itemId: string): PlaySave {
+  return withItems(
+    play,
+    itemsOf(play).filter((x) => x.id !== itemId),
+  )
+}
+
+/** The play part of a save without the item of a folder that has this picture (one item, the first found) */
+export function withoutPicture(play: PlaySave | null, id: string, pictureId: string): PlaySave {
+  const items = itemsOf(play)
+  const name = folderName(items, id)
+  const gone = items.find((x) => x.name.toLowerCase() === name && x.pictureId === pictureId)
+  return withItems(
+    play,
+    items.filter((x) => x !== gone),
+  )
+}
+
+/** The play part of a save without a folder: every item of its name */
 export function withoutProp(play: PlaySave | null, id: string): PlaySave {
-  const current = play ?? {}
-  return { ...current, assets: (current.assets ?? []).filter((a) => a.id !== id) }
+  const items = itemsOf(play)
+  const name = folderName(items, id)
+  return withItems(
+    play,
+    items.filter((x) => x.name.toLowerCase() !== name),
+  )
 }
 
 const escaped = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
