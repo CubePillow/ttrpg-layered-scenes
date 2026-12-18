@@ -9,6 +9,8 @@ export type PickedPicture = {
   pixel?: string
   prompt: string
   seed: number
+  /** The assets the act names that were left out of the drawing: they are put in as layers once it is split */
+  assets?: { id: string; pictureId: string }[]
 }
 
 const key = (saveId: string) => `picked-picture:${saveId}`

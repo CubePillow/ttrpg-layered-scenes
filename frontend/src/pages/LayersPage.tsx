@@ -42,7 +42,7 @@ import { settingsOf, withSettings, type Settings } from '../data/settings'
 import { editStory, splitStory, storyText, type StoryPiece } from '../data/story'
 import { exportLayersZip, exportScenePng, fileSafe, pictureSize } from '../data/exportScene'
 import { keptImage, rubAt, shownImage, startRubbing, type Rubbing } from '../data/eraser'
-import { library, withProp, type Asset } from '../data/assets'
+import { forText, isMentioned, library, textWords, withProp, type Asset } from '../data/assets'
 import HeroLooks from '../components/heroes/HeroLooks'
 import { resizedBox, rotatedBy } from '../data/layerTransform'
 import { apply, frameBounds, frameChange, placeLike, type Frame, type Point } from '../data/affine'
@@ -114,6 +114,8 @@ type StageLayer = {
   hidden: boolean
   /** The repaint instructions this layer went through, oldest first; they also go into the act's prompt */
   edits?: string[]
+  /** The asset picture this layer shows (put in from the assets, or kept to them), to mark it in the assets panel */
+  asset?: string
   /**
    * On the background only, which is never deleted: the names of the layers deleted from this act.
    * Kept here so Undo and Redo bring them back with the layers.
@@ -232,12 +234,14 @@ const moved = (l: StageLayer) => ({
   edits: l.edits ?? [],
   removed: l.removed,
   cuts: l.cuts ?? [],
+  asset: l.asset,
 })
 
 /** A layer made ready again, put back where it was moved to, with its repaints */
 const placeAgain = (
   l: StageLayer,
-  m: Omit<ReturnType<typeof moved>, 'rotation' | 'flipped' | 'cuts'> & {
+  m: Omit<ReturnType<typeof moved>, 'rotation' | 'flipped' | 'cuts' | 'asset'> & {
+    asset?: string
     rotation?: number
     flipped?: boolean
     cuts?: string[]
@@ -254,6 +258,7 @@ const placeAgain = (
   edits: m.edits,
   removed: m.removed,
   cuts: m.cuts,
+  asset: m.asset,
 })
 
 /** A picture to put on the stage as a layer, and the layer it was made from, whose place, turn and flip it keeps */
@@ -340,6 +345,9 @@ const followShape = (s: Shape, change: Parameters<typeof apply>[0]): Shape => ({
  * The picked picture, split into a background and one layer per object.
  * Every object layer can then be dragged to move it and resized from its corner.
  */
+/** A layer's asset mark for "not for the assets": the folder does not offer it */
+const NOT_ASSET = '-'
+
 export default function LayersPage() {
   const id = saveId()
   const openAct = actParam()
@@ -459,6 +467,17 @@ export default function LayersPage() {
       // Open the act as it was kept, unless another picture has been picked since
       const kept = loaded.play?.acts?.find((a) => a.number === (openAct ?? loaded.play?.act ?? 1))
       const fresh = openAct ? null : loadPicked(id)
+      // Picked but not split yet, and not in this browser tab (Load story, or the steps): the save has it
+      const saved = loaded.play?.picked
+      if (!openAct && !fresh && saved && saved.act === (loaded.play?.act ?? 1) && (!kept || kept.seed !== saved.seed)) {
+        try {
+          const image = await pictureData(saved.pictureId)
+          setPicked({ image, prompt: saved.prompt, seed: saved.seed, pictureId: saved.pictureId, assets: saved.assets })
+          return
+        } catch (failure) {
+          setError((failure as Error).message)
+        }
+      }
       if (!kept || (fresh && fresh.seed !== kept.seed)) return
       try {
         const image = await pictureData(kept.pictureId)
@@ -480,6 +499,38 @@ export default function LayersPage() {
   }, [id, openAct])
 
   const pixelStyle = save?.setup.style === 'pixel'
+
+  /** Back to the Split step with the layers kept: the objects as they are now, ready to change */
+  const backToSplit = () => {
+    // The assets put in after the split are not split out of the picture
+    const reused = new Set((picked?.assets ?? []).flatMap((p) => library(save).find((a) => a.id === p.id)?.name ?? []))
+    setNamesText(
+      layers
+        .slice(1)
+        .map((l) => l.name)
+        .filter((name) => !reused.has(name))
+        .join(', '),
+    )
+    setNaming(true)
+  }
+
+  /** Opened at the Split step (from the steps, or Load story): once the layers are back, go to it */
+  const splitAsked = useRef(new URLSearchParams(window.location.search).get('step') === 'split')
+  useEffect(() => {
+    if (!splitAsked.current || layers.length === 0) return
+    splitAsked.current = false
+    backToSplit()
+  })
+
+  /** Which step the act is at, kept in the save for Load story */
+  const step: 'split' | 'layers' = layers.length === 0 || naming ? 'split' : 'layers'
+  useEffect(() => {
+    if (!id || !save?.play || arrangeOnly || !picked || save.play.stage === step) return
+    const next = { ...save, play: { ...save.play, stage: step } }
+    storeSave(id, next)
+      .then(() => setSave((now) => (now?.play ? { ...now, play: { ...now.play, stage: step } } : now)))
+      .catch(() => undefined)
+  }, [id, save, step, arrangeOnly, picked])
   const drawLink = id ? `/draw?save=${encodeURIComponent(id)}` : '/saves'
   const storyLink = id ? `/story?save=${encodeURIComponent(id)}` : '/saves'
 
@@ -546,7 +597,15 @@ export default function LayersPage() {
     setError(null)
     setSplitting(true)
     try {
-      const next = await stageLayers(await splitImage(picked.image, names), pixelStyle)
+      const cutOut = await stageLayers(await splitImage(picked.image, names), pixelStyle)
+      // The assets the act named and the drawing left out go in now, so the scene has them
+      const reused = (picked.assets ?? []).flatMap((p) => {
+        const found = library(save).find((a) => a.id === p.id)
+        return found
+          ? [{ ...found, pictureId: found.pictures.includes(p.pictureId) ? p.pictureId : found.pictureId }]
+          : []
+      })
+      const next = reused.length > 0 ? await withAssets(cutOut, reused) : cutOut
       dropSteps()
       setNaming(false)
       setLayers(next)
@@ -694,25 +753,34 @@ export default function LayersPage() {
    * or where it was dropped. Like a repaint, every layer is made ready again so a pixel story keeps one palette.
    */
   const [adding, setAdding] = useState<string | null>(null)
+  /**
+   * The layers with assets put in front: a hero a third of the picture high, a prop the size it had where it was
+   * cut, at the point given, or else standing on the bottom, side by side.
+   */
+  const withAssets = async (base: StageLayer[], assets: Asset[], at?: { x: number; y: number }) => {
+    const parts = [
+      ...base.map((l) => ({ name: l.name, image: l.source, id: l.sourceId })),
+      ...(await Promise.all(assets.map(async (a) => ({ name: a.name, image: await pictureData(a.pictureId) })))),
+    ]
+    const fresh = await stageLayers(parts, pixelStyle)
+    return fresh.map((l, i) => {
+      if (i < base.length) return placeAgain(l, moved(base[i]))
+      const k = i - base.length
+      const scale = assets[k]?.kind === 'hero' ? 0.35 / l.h : 1
+      const w = l.w * scale
+      const h = l.h * scale
+      const x = at ? at.x - w / 2 : (k + 1) / (assets.length + 1) - w / 2
+      const y = at ? at.y - h / 2 : 0.97 - h
+      return { ...l, x, y, w, h, asset: assets[k]?.pictureId }
+    })
+  }
+
   const addAsset = async (asset: Asset, at?: { x: number; y: number }) => {
     if (adding) return
     setAdding(asset.id)
     setError(null)
     try {
-      const image = await pictureData(asset.pictureId)
-      const parts = [
-        ...layers.map((l) => ({ name: l.name, image: l.source, id: l.sourceId })),
-        { name: asset.name, image },
-      ]
-      const fresh = await stageLayers(parts, pixelStyle)
-      const added = fresh[fresh.length - 1]
-      // A hero stands a third of the picture high; a prop keeps the size it had where it was cut
-      const scale = asset.kind === 'hero' ? 0.35 / added.h : 1
-      const w = added.w * scale
-      const h = added.h * scale
-      const x = at ? at.x - w / 2 : 0.5 - w / 2
-      const y = at ? at.y - h / 2 : 0.97 - h
-      const next = fresh.map((l, i) => (i < layers.length ? placeAgain(l, moved(layers[i])) : { ...l, x, y, w, h }))
+      const next = await withAssets(layers, [asset], at)
       commit(next)
       setSelected(next.length - 1)
       void keepAct(next)
@@ -721,6 +789,11 @@ export default function LayersPage() {
     }
     setAdding(null)
   }
+
+  /** Names whose layer was deleted from the scene (and not put back): the assets panel no longer shows them as in the act */
+  const gone = (layers[0]?.removed ?? [])
+    .filter((name) => !layers.some((l) => l.name.toLowerCase() === name.toLowerCase()))
+    .map((name) => name.toLowerCase())
 
   /** The text of the act shown here, where the assets it names are looked for */
   const actText = (() => {
@@ -731,11 +804,90 @@ export default function LayersPage() {
     return act ? text.slice(act.from, act.to) : text.slice(actStart(save.play, number))
   })()
 
+  /**
+   * The heroes and items the act names but the scene lacks, as when the act was split before they were put in
+   * automatically: they were not drawn (the drawing left them out to use the assets), so they go in from the
+   * assets. Not one whose layer was deleted, and not one the prompt drew. Once each time the page opens an act.
+   */
+  const placedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!save || !picked || arrangeOnly || naming || splitting || layers.length === 0 || adding) return
+    const key = `${openAct ?? save.play?.act ?? 1}:${picked.seed}`
+    if (placedFor.current === key) return
+    placedFor.current = key
+    const have = new Set(layers.map((l) => l.name.toLowerCase()))
+    const deleted = new Set((layers[0].removed ?? []).map((n) => n.toLowerCase()))
+    // What the painter read, without the notes on deleted layers ("tree: removed")
+    const drew = textWords(picked.prompt.replace(/[^,.]*: removed/g, ''))
+    // The picture of a folder chosen on the drawing page, by the folder's name (its id changes if it was kept anew)
+    const all = library(save)
+    const chosen = new Map(
+      (picked.assets ?? []).flatMap((c) => {
+        const name = all.find((a) => a.id === c.id || a.pictures.includes(c.pictureId))?.name.toLowerCase()
+        return name ? [[name, c.pictureId] as const] : []
+      }),
+    )
+    // What the drawing has is what its prompt asked for: an asset drawn new is in the picture (and split out of
+    // it), so the kept one does not go in too; one left out of the prompt goes in from the assets
+    const missing = forText(all, actText)
+      .filter(({ mentioned }) => mentioned)
+      .map(({ asset }) => asset)
+      .filter((a) => !have.has(a.name.toLowerCase()) && !deleted.has(a.name.toLowerCase()))
+      .filter((a) => !isMentioned(a, drew))
+      .map((a) => {
+        const p = chosen.get(a.name.toLowerCase())
+        return p && a.pictures.includes(p) ? { ...a, pictureId: p } : a
+      })
+    if (missing.length === 0) return
+    void withAssets(layers, missing)
+      .then((next) => {
+        commit(next)
+        void keepAct(next)
+      })
+      .catch((failure: Error) => setError(failure.message))
+  })
+
+  /**
+   * A layer kept to the assets before layers remembered their asset picture is found again by its picture: the
+   * picture keeping makes (the layer cut to its content) is the one in the folder. Then the folder lights that
+   * picture, instead of showing the layer as one more, not kept.
+   */
+  const matched = useRef(new Set<string>())
+  useEffect(() => {
+    if (!save || layers.length === 0) return
+    const folders = library(save).filter((a) => a.kind === 'prop')
+    layers.forEach((l, index) => {
+      const folder = folders.find((f) => f.name.toLowerCase() === l.name.toLowerCase())
+      if (index === 0 || !folder || l.asset === NOT_ASSET || (l.asset && folder.pictures.includes(l.asset))) return
+      const key = `${l.source.length}:${l.source.slice(-64)}:${folder.pictures.join()}`
+      if (matched.current.has(key)) return
+      matched.current.add(key)
+      void (async () => {
+        const cut = await trimLayer(l.source)
+        if (!cut) return
+        for (const picture of folder.pictures) {
+          if ((await pictureData(picture)) !== cut.image) continue
+          setLayers((all) =>
+            all.map((x) =>
+              x.source === l.source && !(x.asset && folder.pictures.includes(x.asset)) ? { ...x, asset: picture } : x,
+            ),
+          )
+          return
+        }
+      })().catch(() => undefined)
+    })
+  })
+
   /** Keeps the selected layer in the asset library, to put into later scenes */
   const [keeping, setKeeping] = useState(false)
+  /** Whether the layer is already one of the pictures in the assets */
+  const isKept = (l: { asset?: string }) =>
+    !!save && !!l.asset && library(save).some((a) => a.pictures.includes(l.asset!))
+
   const keepAsAsset = async (index: number) => {
     const l = layers[index]
     if (!id || !save || !l || index === 0 || keeping) return
+    if (isKept(l)) return // Already a picture in its folder: not added twice
     setKeeping(true)
     setError(null)
     try {
@@ -745,7 +897,18 @@ export default function LayersPage() {
       const next: Save = { ...save, play: withProp(save.play, l.name, pictureId, crypto.randomUUID()) }
       await storeSave(id, next)
       setSave(next)
-      setNotice(`Kept ${l.name} in the assets: use it in any act.`)
+      // The layer now shows that asset picture
+      // Only this layer: another copy of the same picture stays apart, to keep or not
+      setLayers((all) => all.map((x, i) => (i === index ? { ...x, asset: pictureId } : x)))
+      setSaving('idle')
+      saveSoon()
+      const folder = library(next).find((x) => x.kind === 'prop' && x.name.toLowerCase() === l.name.toLowerCase())
+      const count = folder?.pictures.length ?? 1
+      setNotice(
+        count > 1
+          ? `Added to the ${folder!.name} folder in the assets: ${count} pictures to choose from.`
+          : `Kept ${l.name} in the assets: use it in any act.`,
+      )
       window.clearTimeout(noticeTimer.current)
       noticeTimer.current = window.setTimeout(() => setNotice(null), 4000)
     } catch (failure) {
@@ -1223,7 +1386,7 @@ export default function LayersPage() {
             Act {roman(act)}
             {openAct && openAct < (save?.play?.act ?? 1) ? ' · drawn earlier' : ''}
           </span>
-          <ActSteps current={3} />
+          <ActSteps current={3} save={save} saveId={id} />
           <span className={styles.menuRight}>
             <button
               type="button"
@@ -1233,9 +1396,9 @@ export default function LayersPage() {
             >
               {{ idle: 'Save', saving: 'Saving…', saved: 'Saved ✓', failed: 'Save again' }[saving]}
             </button>
-            <MusicToggle />
+            <MusicToggle className={styles.tb} />
             <a className={styles.tb} href="/" title="Home">
-              ⌂
+              Home
             </a>
           </span>
         </header>
@@ -1385,10 +1548,13 @@ export default function LayersPage() {
                 if (event.dataTransfer.types.includes('text/asset-id')) event.preventDefault()
               }}
               onDrop={(event) => {
-                const asset = library(save).find((a) => a.id === event.dataTransfer.getData('text/asset-id'))
+                const found = library(save).find((a) => a.id === event.dataTransfer.getData('text/asset-id'))
                 const box = stage.current?.getBoundingClientRect()
-                if (!asset || !box) return
+                if (!found || !box) return
                 event.preventDefault()
+                // A picture dragged out of a folder, or the one the folder uses
+                const picture = event.dataTransfer.getData('text/asset-picture')
+                const asset = picture && found.pictures.includes(picture) ? { ...found, pictureId: picture } : found
                 void addAsset(asset, {
                   x: (event.clientX - box.left) / box.width,
                   y: (event.clientY - box.top) / box.height,
@@ -1713,10 +1879,14 @@ export default function LayersPage() {
                     type="button"
                     className={styles.tb}
                     onClick={() => void keepAsAsset(selected)}
-                    disabled={keeping}
-                    title="Keep this layer, to drag it into later scenes"
+                    disabled={keeping || isKept(layers[selected])}
+                    title={
+                      isKept(layers[selected])
+                        ? 'Already in the assets'
+                        : 'Keep this layer, to drag it into later scenes'
+                    }
                   >
-                    {keeping ? 'Keeping…' : '★ Keep'}
+                    {keeping ? 'Keeping…' : isKept(layers[selected]) ? '★ Kept' : '★ Keep'}
                   </button>
                 )}
               </details>
@@ -1775,16 +1945,7 @@ export default function LayersPage() {
                 <button
                   type="button"
                   className={styles.tb}
-                  onClick={() => {
-                    // The objects as they are now, ready to change
-                    setNamesText(
-                      layers
-                        .slice(1)
-                        .map((l) => l.name)
-                        .join(', '),
-                    )
-                    setNaming(true)
-                  }}
+                  onClick={backToSplit}
                   title="Back to Split: change the objects, or come back to these layers"
                 >
                   Back
@@ -1807,6 +1968,9 @@ export default function LayersPage() {
             save={save}
             onChange={setSave}
             actText={!arrangeOnly ? actText : undefined}
+            gone={gone}
+            inScene={layers.slice(1).map((l) => l.name.toLowerCase())}
+            scenePictures={layers.flatMap((l) => (l.hidden || !l.asset ? [] : [l.asset]))}
             useHint={!arrangeOnly ? 'Drag into the scene, or click to add it.' : undefined}
             onUse={!arrangeOnly ? (asset) => void addAsset(asset) : undefined}
             adding={adding}
@@ -1822,7 +1986,7 @@ export default function LayersPage() {
       <div className={styles.shade} />
       <main className={styles.content}>
         <div className={styles.topBar}>
-          <ActSteps current={2} />
+          <ActSteps current={2} save={save} saveId={id} />
           <div className={styles.topActions}>
             <Button href="/">Home</Button>
             <MusicToggle />
@@ -1892,25 +2056,31 @@ export default function LayersPage() {
               </div>
               <footer className={styles.footer}>
                 <Button href={drawLink}>Back</Button>
-                {naming && layers.length > 0 && (
+                {naming && layers.length > 0 ? (
+                  // Back here with layers: the two ways on, side by side, said in a line
+                  <span className={styles.choice}>
+                    <span className={styles.hint}>Split again, or keep the current split?</span>
+                    <Button onClick={() => setNaming(false)} disabled={splitting} title="Back to the layers as they are, with your edits">
+                      Keep current split
+                    </Button>
+                    <Button
+                      variant="primary"
+                      disabled={names.length === 0 || names.length > MAX_OBJECTS || splitting}
+                      onClick={split}
+                      title="New layers from these names; your edits go"
+                    >
+                      {splitting ? 'Splitting…' : 'Split again'}
+                    </Button>
+                  </span>
+                ) : (
                   <Button
-                    onClick={() => setNaming(false)}
-                    disabled={splitting}
-                    title="Back to the layers, as they were"
+                    variant="primary"
+                    disabled={names.length === 0 || names.length > MAX_OBJECTS || splitting}
+                    onClick={split}
                   >
-                    Keep the layers →
+                    {splitting ? 'Splitting…' : 'Split'}
                   </Button>
                 )}
-                <Button
-                  variant="primary"
-                  disabled={names.length === 0 || names.length > MAX_OBJECTS || splitting}
-                  onClick={split}
-                  title={
-                    naming && layers.length > 0 ? 'Split the picture again: the layers here are made new' : undefined
-                  }
-                >
-                  {splitting ? 'Splitting…' : naming && layers.length > 0 ? 'Split again' : 'Split'}
-                </Button>
               </footer>
             </>
           ) : null}

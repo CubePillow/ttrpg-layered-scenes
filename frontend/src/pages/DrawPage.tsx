@@ -48,6 +48,8 @@ export default function DrawPage() {
   const [candidates, setCandidates] = useState<Candidate[]>([])
   const [drawing, setDrawing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** Whether the newest changes are on the backend yet, for the Saved button */
+  const [kept, setKept] = useState<'saved' | 'saving' | 'failed'>('saved')
   /** What is drawn. A new act starts on the AI summary, so the table summarizes first; the text is one click away */
   const [source, setSource] = useState<Source>('ai')
   const [summarizing, setSummarizing] = useState(false)
@@ -100,8 +102,14 @@ export default function DrawPage() {
     if (!id) return
     loadSave(id).then((loaded) => {
       if (!loaded) return setMissing(true)
-      latest.current = loaded
-      setSave(loaded)
+      // This is where the story was left, for Load story
+      const here =
+        loaded.play && loaded.play.stage !== 'draw'
+          ? { ...loaded, play: { ...loaded.play, stage: 'draw' as const } }
+          : loaded
+      if (here !== loaded) storeSave(id, here).catch(() => undefined)
+      latest.current = here
+      setSave(here)
       setActText(storyText(loaded.play?.story ?? []).slice(actStart(loaded.play, loaded.play?.act ?? 1)))
       const made = promptOfAct(loaded)
       setSource(made && !made.selected ? 'text' : 'ai')
@@ -132,8 +140,14 @@ export default function DrawPage() {
     latest.current = next
     setSave(next)
     window.clearTimeout(keepTimer.current)
+    setKept('saving')
     keepTimer.current = window.setTimeout(() => {
-      storeSave(id, next).catch(() => setError('The changes could not be kept. Is the backend running?'))
+      storeSave(id, next)
+        .then(() => setKept((now) => (latest.current === next ? 'saved' : now)))
+        .catch(() => {
+          setKept('failed')
+          setError('The changes could not be kept. Is the backend running?')
+        })
     }, delay)
   }
 
@@ -251,11 +265,29 @@ export default function DrawPage() {
   }
 
   /** Picking a version opens the layers page with it */
-  const pick = (c: Candidate) => {
+  const pick = async (c: Candidate) => {
     const drawnFrom = c.prompt ?? prompt
     if (!id || !c.image || !drawnFrom) return
-    if (!keepPicked(id, { image: c.image, pixel: c.pixel, prompt: drawnFrom, seed: c.seed })) {
+    const assets = leftOut.map((a) => ({ id: a.id, pictureId: a.pictureId }))
+    if (!keepPicked(id, { image: c.image, pixel: c.pixel, prompt: drawnFrom, seed: c.seed, assets })) {
       return setError('The picture could not be kept in this browser tab. Try again.')
+    }
+    // Kept in the save too, so the Split step opens with it from Load story or the steps
+    const current = latest.current
+    const act = current?.play?.act ?? 1
+    const pictureId = current?.play?.drawn?.pictures.find((p) => p.seed === c.seed)?.pictureId
+    if (current?.play && pictureId) {
+      window.clearTimeout(keepTimer.current)
+      const next = {
+        ...current,
+        play: {
+          ...current.play,
+          stage: 'split' as const,
+          picked: { act, seed: c.seed, prompt: drawnFrom, pictureId, assets },
+        },
+      }
+      latest.current = next
+      await storeSave(id, next).catch(() => undefined)
     }
     window.location.assign(`/layers?save=${encodeURIComponent(id)}`)
   }
@@ -271,8 +303,13 @@ export default function DrawPage() {
       <div className={styles.shade} />
       <main className={styles.content}>
         <div className={styles.topBar}>
-          <ActSteps current={1} />
+          <ActSteps current={1} save={save} saveId={id} />
           <div className={styles.topActions}>
+            {save && (
+              <Button onClick={() => update((current) => current, 0)} disabled={kept === 'saving'} role="status">
+                {{ saved: 'Saved ✓', saving: 'Saving…', failed: 'Not saved' }[kept]}
+              </Button>
+            )}
             <Button href="/">Home</Button>
             <MusicToggle />
             {save && <SettingsMenu settings={settings} onChange={changeSettings} />}
@@ -476,7 +513,12 @@ export default function DrawPage() {
                     <figure key={c.seed} className={styles.figure}>
                       <span className={styles.banner}>{roman(i + 1)}</span>
                       {c.image ? (
-                        <button type="button" className={styles.candidate} onClick={() => pick(c)} title="Use this one">
+                        <button
+                          type="button"
+                          className={styles.candidate}
+                          onClick={() => void pick(c)}
+                          title="Use this one"
+                        >
                           {c.pixel ? (
                             <img src={c.pixel} alt={`Variant ${i + 1}, pixel art`} className={styles.pixel} />
                           ) : (

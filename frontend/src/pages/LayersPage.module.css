@@ -1025,3 +1025,10 @@
   color: var(--text);
   font: inherit;
 }
+
+/* Back at Split with layers: the question and its two answers, together */
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
