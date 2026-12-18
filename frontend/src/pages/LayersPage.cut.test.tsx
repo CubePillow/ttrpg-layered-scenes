@@ -542,3 +542,17 @@ describe('dropping the selection', () => {
     expect(names()).toEqual(before)
   })
 })
+
+describe('Reset', () => {
+  it('goes back to how the layers were when the page opened, deleted ones too, and Undo takes it back', async () => {
+    render(<LayersPage />)
+    await screen.findByRole('button', { name: 'cottage' })
+    const opened = names()
+    fireEvent.click(button('Delete fox'))
+    expect(names()).toEqual(opened.filter((n) => n !== 'fox'))
+    fireEvent.click(button('Reset'))
+    expect(names()).toEqual(opened)
+    fireEvent.click(screen.getByTitle('Undo (Ctrl+Z)'))
+    expect(names()).toEqual(opened.filter((n) => n !== 'fox'))
+  })
+})

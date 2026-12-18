@@ -123,8 +123,6 @@ type StageLayer = {
   cuts?: string[]
   /** Where the split put it: the saved move and resize are kept relative to this */
   start: { x: number; y: number; w: number; h: number }
-  /** Where Reset puts it, when that is not where it was cut: a layer added from the assets goes back where it was first put */
-  home?: { x: number; y: number; w: number; h: number }
 }
 
 /** The part of a layer that is not see-through, cut out, with where it was in the picture. */
@@ -234,14 +232,12 @@ const moved = (l: StageLayer) => ({
   edits: l.edits ?? [],
   removed: l.removed,
   cuts: l.cuts ?? [],
-  home: l.home,
 })
 
 /** A layer made ready again, put back where it was moved to, with its repaints */
 const placeAgain = (
   l: StageLayer,
-  m: Omit<ReturnType<typeof moved>, 'rotation' | 'flipped' | 'cuts' | 'home'> & {
-    home?: StageLayer['home']
+  m: Omit<ReturnType<typeof moved>, 'rotation' | 'flipped' | 'cuts'> & {
     rotation?: number
     flipped?: boolean
     cuts?: string[]
@@ -258,7 +254,6 @@ const placeAgain = (
   edits: m.edits,
   removed: m.removed,
   cuts: m.cuts,
-  home: m.home,
 })
 
 /** A picture to put on the stage as a layer, and the layer it was made from, whose place, turn and flip it keeps */
@@ -368,6 +363,11 @@ export default function LayersPage() {
   ]
   const [layers, setLayers] = useState<StageLayer[]>([])
   const [selected, setSelected] = useState<number | null>(null)
+  /** Back at the Split step with the layers kept: they come back unless the picture is split again */
+  const [naming, setNaming] = useState(false)
+  /** The layers as they were when this page opened them (or when they were split): Reset goes back to these */
+  const entered = useRef<StageLayer[]>([])
+
   /** A short message in the options bar, such as what was just kept */
   const [notice, setNotice] = useState<string | null>(null)
   const noticeTimer = useRef<number | undefined>(undefined)
@@ -471,6 +471,7 @@ export default function LayersPage() {
         })
         setPicked({ image, prompt: kept.prompt, seed: kept.seed, pictureId: kept.pictureId })
         setLayers(restored)
+        entered.current = restored
         setSaving('saved')
       } catch (failure) {
         setError((failure as Error).message)
@@ -546,7 +547,10 @@ export default function LayersPage() {
     setSplitting(true)
     try {
       const next = await stageLayers(await splitImage(picked.image, names), pixelStyle)
+      dropSteps()
+      setNaming(false)
       setLayers(next)
+      entered.current = next
       setSelected(next.length > 1 ? 1 : null)
       // Kept right away: a split takes the GPU a minute, and a page reload would otherwise lose it
       void keepAct(next)
@@ -614,14 +618,23 @@ export default function LayersPage() {
     void keepAct(version) // Kept at once, so a reload does not bring back an undone repaint
   }
 
-  /** Back to naming the objects: the layers and their steps are dropped */
-  const splitAgain = () => {
+  /** Everything since the page opened is undone in one step (Undo brings it back), and the act is kept so */
+  const reset = () => {
+    const back = entered.current
+    if (back.length === 0) return
+    commit(back)
+    setSelection(NO_SELECTION)
+    setSelected(null)
+    void keepAct(back)
+  }
+
+  /** A new split: the old layers and their steps are dropped */
+  const dropSteps = () => {
     history.current = []
     future.current = []
     setUndoCount(0)
     setRedoCount(0)
     setSelection(NO_SELECTION)
-    setLayers([])
   }
 
   const undo = () => {
@@ -699,9 +712,7 @@ export default function LayersPage() {
       const h = added.h * scale
       const x = at ? at.x - w / 2 : 0.5 - w / 2
       const y = at ? at.y - h / 2 : 0.97 - h
-      const next = fresh.map((l, i) =>
-        i < layers.length ? placeAgain(l, moved(layers[i])) : { ...l, x, y, w, h, home: { x, y, w, h } },
-      )
+      const next = fresh.map((l, i) => (i < layers.length ? placeAgain(l, moved(layers[i])) : { ...l, x, y, w, h }))
       commit(next)
       setSelected(next.length - 1)
       void keepAct(next)
@@ -1201,7 +1212,7 @@ export default function LayersPage() {
 
   const percent = (n: number) => `${n * 100}%`
 
-  if (picked && layers.length > 0) {
+  if (picked && layers.length > 0 && !naming) {
     const act = openAct ?? save?.play?.act ?? 1
     const zoomPercent = Math.round((side / natural) * 100)
     return (
@@ -1212,7 +1223,7 @@ export default function LayersPage() {
             Act {roman(act)}
             {openAct && openAct < (save?.play?.act ?? 1) ? ' · drawn earlier' : ''}
           </span>
-          <ActSteps current={2} />
+          <ActSteps current={3} />
           <span className={styles.menuRight}>
             <button
               type="button"
@@ -1303,19 +1314,11 @@ export default function LayersPage() {
             <button
               type="button"
               className={styles.tb}
-              onClick={() =>
-                commit(
-                  layers.map((l) => ({ ...l, ...(l.home ?? l.start), rotation: 0, flipped: false, hidden: false })),
-                )
-              }
+              onClick={reset}
+              title="Back to how the layers were when this page opened: deleted layers come back, added ones go. Undo takes it back"
             >
               Reset
             </button>
-            {!arrangeOnly && (
-              <button type="button" className={styles.tb} onClick={splitAgain}>
-                Split again
-              </button>
-            )}
             <button
               type="button"
               className={styles.tb}
@@ -1769,9 +1772,23 @@ export default function LayersPage() {
               </>
             ) : (
               <>
-                <a className={styles.tb} href={drawLink}>
+                <button
+                  type="button"
+                  className={styles.tb}
+                  onClick={() => {
+                    // The objects as they are now, ready to change
+                    setNamesText(
+                      layers
+                        .slice(1)
+                        .map((l) => l.name)
+                        .join(', '),
+                    )
+                    setNaming(true)
+                  }}
+                  title="Back to Split: change the objects, or come back to these layers"
+                >
                   Back
-                </a>
+                </button>
                 <button
                   type="button"
                   className={`${styles.tb} ${styles.go}`}
@@ -1817,7 +1834,7 @@ export default function LayersPage() {
             )}
           </div>
         </div>
-        <Panel className={`${styles.panel} ${layers.length > 0 ? styles.workspace : ''}`}>
+        <Panel className={styles.panel}>
           <header className={styles.header}>
             <div>
               <Eyebrow>
@@ -1827,11 +1844,11 @@ export default function LayersPage() {
               <SectionTitle className={styles.title}>{save?.setup.title ?? 'Layers'}</SectionTitle>
             </div>
           </header>
-          {picked && !arrangeOnly && layers.length === 0 && (
+          {picked && !arrangeOnly && (layers.length === 0 || naming) && (
             <GuideHint>
               {splitting
                 ? GUIDANCE.layers.splitting
-                : layers.length === 0
+                : layers.length === 0 || naming
                   ? GUIDANCE.layers.name
                   : GUIDANCE.layers.arrange}
             </GuideHint>
@@ -1844,7 +1861,7 @@ export default function LayersPage() {
                 Draw the scene
               </Button>
             </>
-          ) : layers.length === 0 ? (
+          ) : layers.length === 0 || naming ? (
             <>
               <div className={styles.editor}>
                 <div className={styles.picture}>
@@ -1875,12 +1892,24 @@ export default function LayersPage() {
               </div>
               <footer className={styles.footer}>
                 <Button href={drawLink}>Back</Button>
+                {naming && layers.length > 0 && (
+                  <Button
+                    onClick={() => setNaming(false)}
+                    disabled={splitting}
+                    title="Back to the layers, as they were"
+                  >
+                    Keep the layers →
+                  </Button>
+                )}
                 <Button
                   variant="primary"
                   disabled={names.length === 0 || names.length > MAX_OBJECTS || splitting}
                   onClick={split}
+                  title={
+                    naming && layers.length > 0 ? 'Split the picture again: the layers here are made new' : undefined
+                  }
                 >
-                  {splitting ? 'Splitting…' : 'Split'}
+                  {splitting ? 'Splitting…' : naming && layers.length > 0 ? 'Split again' : 'Split'}
                 </Button>
               </footer>
             </>

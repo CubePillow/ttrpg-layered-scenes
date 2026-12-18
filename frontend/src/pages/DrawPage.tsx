@@ -4,6 +4,7 @@ import { ActSteps, Button, Eyebrow, GuideHint, MusicToggle, Panel, SectionTitle,
 import { GUIDANCE } from '../data/guidance'
 import { roman } from '../data/roman'
 import { generateImage, pixelize, randomSeed } from '../api/images'
+import { pictureData, storePicture } from '../api/pictures'
 import { actStart, loadSave, storeSave, type Save } from '../data/saves'
 import { keepPicked } from '../data/picked'
 import { BASE_LOOK, promptFor, promptFromSummary } from '../data/scenePrompt'
@@ -28,7 +29,7 @@ const saveId = () => new URLSearchParams(window.location.search).get('save')
 const wordCount = (text: string) => text.split(/\s+/).filter(Boolean).length
 
 /** `image` is the plain picture the model drew, which is what gets split; `pixel` is how a pixel-art story shows it */
-type Candidate = { seed: number; image: string | null; pixel?: string }
+type Candidate = { seed: number; image: string | null; pixel?: string; prompt?: string }
 
 /** What the painter reads after the fixed look: the AI's summary of the act, or the act's own text */
 type Source = 'ai' | 'text'
@@ -104,6 +105,20 @@ export default function DrawPage() {
       setActText(storyText(loaded.play?.story ?? []).slice(actStart(loaded.play, loaded.play?.act ?? 1)))
       const made = promptOfAct(loaded)
       setSource(made && !made.selected ? 'text' : 'ai')
+      // The pictures already drawn for this act come back, so going back here does not mean drawing again
+      const drawn = loaded.play?.drawn
+      if (drawn && drawn.act === (loaded.play?.act ?? 1) && drawn.pictures.length > 0) {
+        const pixelLook = loaded.setup.style === 'pixel'
+        setCandidates(drawn.pictures.map((p) => ({ seed: p.seed, image: null, prompt: p.prompt })))
+        drawn.pictures.forEach((p, i) => {
+          pictureData(p.pictureId)
+            .then(async (image) => {
+              const pixel = pixelLook ? (await pixelize([{ name: 'scene', image }])).layers[0].image : undefined
+              setCandidates((all) => all.map((c, j) => (j === i ? { ...c, image, pixel } : c)))
+            })
+            .catch(() => setCandidates((all) => all.filter((_, j) => j !== i || all[j].image)))
+        })
+      }
     })
   }, [id])
 
@@ -201,7 +216,15 @@ export default function DrawPage() {
     const n = variants
     setError(null)
     setDrawing(true)
-    setCandidates(Array.from({ length: n }, (_, i) => ({ seed: first + i, image: null })))
+    setCandidates(Array.from({ length: n }, (_, i) => ({ seed: first + i, image: null, prompt: text })))
+    const act = latest.current?.play?.act ?? 1
+    const keep = (pictures: { seed: number; pictureId: string; prompt: string }[]) =>
+      update(
+        (current) => (current.play ? { ...current, play: { ...current.play, drawn: { act, pictures } } } : current),
+        0,
+      )
+    const kept: { seed: number; pictureId: string; prompt: string }[] = []
+    keep(kept)
     // The GPU takes one request at a time, so the versions come one after another
     for (let i = 0; i < n; i++) {
       try {
@@ -209,6 +232,15 @@ export default function DrawPage() {
         // A pixel-art story gets the pixel version straight away; the plain picture is kept for splitting
         const pixel = pixelStyle ? (await pixelize([{ name: 'scene', image }])).layers[0].image : undefined
         setCandidates((all) => all.map((c, j) => (j === i ? { ...c, image, pixel } : c)))
+        // Kept on the backend as it comes, so the versions are still here after going to the layers and back
+        if (id) {
+          storePicture(id, image)
+            .then((pictureId) => {
+              kept.push({ seed: first + i, pictureId, prompt: text })
+              keep([...kept].sort((a, b) => a.seed - b.seed))
+            })
+            .catch(() => undefined)
+        }
       } catch (failure) {
         setError((failure as Error).message)
         setCandidates((all) => all.slice(0, i))
@@ -220,8 +252,9 @@ export default function DrawPage() {
 
   /** Picking a version opens the layers page with it */
   const pick = (c: Candidate) => {
-    if (!id || !c.image || !prompt) return
-    if (!keepPicked(id, { image: c.image, pixel: c.pixel, prompt, seed: c.seed })) {
+    const drawnFrom = c.prompt ?? prompt
+    if (!id || !c.image || !drawnFrom) return
+    if (!keepPicked(id, { image: c.image, pixel: c.pixel, prompt: drawnFrom, seed: c.seed })) {
       return setError('The picture could not be kept in this browser tab. Try again.')
     }
     window.location.assign(`/layers?save=${encodeURIComponent(id)}`)
