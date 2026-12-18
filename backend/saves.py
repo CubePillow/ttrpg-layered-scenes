@@ -23,6 +23,10 @@ A save is a JSON object in layers, so later parts of the game add to it without 
           "generated", "text",                       #   the AI's prompt, and the prompt as the players edited it
           "conflicts": [...], "model", "selected"    #   disagreements to resolve; selected = drawn instead of the text
         },
+      },
+      "settings": {                                  # optional: the table's settings (settings menu in the top bar)
+        "flags": {"variantCount": bool},             #   which optional features are switched on
+        "variants": 1..5                             #   variants per draw, used while variantCount is on (default 3)
       }
     }
 
