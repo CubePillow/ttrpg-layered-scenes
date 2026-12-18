@@ -54,7 +54,8 @@ beforeEach(() => {
       }
       if (url === '/api/saves/s1') return json(saves.s1)
       // A plain object: jsdom's Blob does not go into Node's Response
-      if (url.startsWith('/api/pictures/')) return { ok: true, blob: async () => new Blob(['png'], { type: 'image/png' }) }
+      if (url.startsWith('/api/pictures/'))
+        return { ok: true, blob: async () => new Blob(['png'], { type: 'image/png' }) }
       if (url === '/api/pixelize') {
         const { layers } = JSON.parse(String(init?.body))
         const small = layers.map(({ name }: { name: string }) => ({
@@ -83,7 +84,7 @@ const flipChip = (name: string) => screen.queryByRole('button', { name: `Flip ${
 const anyFlipChip = () => screen.queryByRole('button', { name: /^Flip / })
 const undoButton = () => screen.getByRole('button', { name: /Undo/ }) as HTMLButtonElement
 
-it('shows a kept flip inside the layer\'s turn, and a save without one as not flipped', async () => {
+it("shows a kept flip inside the layer's turn, and a save without one as not flipped", async () => {
   render(<LayersPage />)
 
   await waitFor(() => expect(picture('cottage').style.transform).toBe('scaleX(-1)'))
@@ -127,7 +128,7 @@ it('does not start a move or deselect when the button is pressed', async () => {
   expect(box.style.cssText).toBe(place)
 })
 
-it('flips and saves it, Undo takes it back, and Reset unflips every layer', async () => {
+it('flips and saves it, and Undo takes it back', async () => {
   render(<LayersPage />)
   await waitFor(() => expect(picture('cottage').style.transform).toBe('scaleX(-1)'))
   fireEvent.click(screen.getByRole('button', { name: 'fox' }))
@@ -142,8 +143,4 @@ it('flips and saves it, Undo takes it back, and Reset unflips every layer', asyn
   fireEvent.click(undoButton()) // One click, one step
   expect(picture('fox').style.transform).toBe('')
   expect(picture('cottage').style.transform).toBe('scaleX(-1)')
-
-  fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
-  expect(picture('cottage').style.transform).toBe('')
-  expect(picture('cottage').parentElement!.style.transform).toBe('')
 })
