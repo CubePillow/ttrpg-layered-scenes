@@ -220,10 +220,10 @@ describe('selecting', () => {
     render(<LayersPage />)
     await screen.findByRole('button', { name: 'cottage' })
     expect(screen.queryByRole('button', { name: 'Cut to new layer' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete part' })).toBeNull()
     await selectOnCottage()
     expect(button('Cut to new layer')).toBeTruthy()
-    expect(button('Delete')).toBeTruthy()
+    expect(button('Delete part')).toBeTruthy()
     drag(outline(), [90, 90], [90, 90]) // A click on the picture clears the selection
     expect(screen.queryByRole('button', { name: 'Cut to new layer' })).toBeNull()
   })
@@ -283,29 +283,29 @@ describe('picking a layer', () => {
   const layerOnStage = (name: string) => screen.getByAltText(name).parentElement as HTMLElement
   const pickedName = () => screen.queryByText(/Repaint the/)?.textContent
 
-  it('happens in the list only: a click on the picture neither picks a layer nor changes the picked one', async () => {
+  it('happens with a click on a layer too, as in image editors, but not on the empty picture', async () => {
     render(<LayersPage />)
     await screen.findByRole('button', { name: 'cottage' })
     expect(pickedName()).toBeUndefined()
-    drag(layerOnStage('fox'), [10, 10], [10, 10]) // A click on a layer, with nothing picked
-    expect(pickedName()).toBeUndefined()
-    fireEvent.click(button('cottage')) // In the list
+    drag(layerOnStage('fox'), [10, 10], [10, 10]) // A click on a layer picks it
+    expect(pickedName()).toMatch(/fox/)
+    fireEvent.click(button('cottage')) // So does the list
     expect(pickedName()).toMatch(/cottage/)
-    drag(layerOnStage('fox'), [10, 10], [10, 10]) // A click on another layer
-    drag(screen.getByTestId('selection').parentElement!, [90, 90], [90, 90]) // Or on the empty picture
+    drag(screen.getByTestId('selection').parentElement!, [90, 90], [90, 90]) // The empty picture keeps it
     expect(pickedName()).toMatch(/cottage/)
   })
 
-  it('still lets the picked layer be dragged, and not any other', async () => {
+  it('drags the layer that was clicked, picked or not', async () => {
     render(<LayersPage />)
     await screen.findByRole('button', { name: 'cottage' })
     fireEvent.click(button('cottage'))
     const left = (name: string) => layerOnStage(name).style.left
     const [cottage, fox] = [left('cottage'), left('fox')]
-    drag(layerOnStage('fox'), [10, 10], [30, 10])
-    expect(left('fox')).toBe(fox)
     drag(layerOnStage('cottage'), [10, 10], [30, 10])
     expect(left('cottage')).not.toBe(cottage)
+    drag(layerOnStage('fox'), [10, 10], [30, 10])
+    expect(left('fox')).not.toBe(fox)
+    expect(pickedName()).toMatch(/fox/)
   })
 
   it('clears the selection with a click elsewhere in the picture, but keeps the layer picked', async () => {
@@ -361,7 +361,7 @@ describe('cutting', () => {
 
   it('deletes the selected part and keeps the layer, with a note', async () => {
     await selectOnCottage()
-    fireEvent.click(button('Delete'))
+    fireEvent.click(button('Delete part'))
 
     await waitFor(() => {
       expect(savedLayers()[1].cuts).toEqual(['part removed'])
@@ -390,7 +390,7 @@ describe('cutting', () => {
     fireEvent.click(button('Cut to new layer'))
     await waitFor(() => expect(bakeSelection).toHaveBeenCalledTimes(1))
     vi.mocked(bakeSelection).mockResolvedValueOnce('all')
-    fireEvent.click(button('Delete'))
+    fireEvent.click(button('Delete part'))
     await waitFor(() => expect(bakeSelection).toHaveBeenCalledTimes(2))
     expect(names()).toEqual(['Background', 'cottage', 'fox'])
     expect(pixelized).toHaveLength(1) // Only the one when the act was opened
@@ -523,5 +523,22 @@ describe('repainting after a cut', () => {
     await waitFor(() => expect(savedLayers()[1].pictureId).toBe('new-1'))
     await repaintWith('weathered stone')
     expect(edited[0].image).toBe('data:image/png;base64,REST1')
+  })
+})
+
+describe('dropping the selection', () => {
+  it('drops it with Esc and changes no layer', async () => {
+    render(<LayersPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'cottage' }))
+    fireEvent.click(button('Rectangle'))
+    const area = screen.getByTestId('selection')
+    fireEvent.pointerDown(area, { clientX: 10, clientY: 10, pointerId: 1 })
+    fireEvent.pointerMove(area, { clientX: 60, clientY: 60, pointerId: 1 })
+    fireEvent.pointerUp(area, { clientX: 60, clientY: 60, pointerId: 1 })
+    const before = names()
+    expect(button('Delete part')).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('button', { name: 'Delete part' })).toBeNull()
+    expect(names()).toEqual(before)
   })
 })

@@ -12,7 +12,6 @@ import PixelScene from '../components/pixel-scene/PixelScene'
 import {
   ArrowDownIcon,
   ArrowUpIcon,
-  CloseIcon,
   EyeIcon,
   LassoIcon,
   MoveIcon,
@@ -124,6 +123,8 @@ type StageLayer = {
   cuts?: string[]
   /** Where the split put it: the saved move and resize are kept relative to this */
   start: { x: number; y: number; w: number; h: number }
+  /** Where Reset puts it, when that is not where it was cut: a layer added from the assets goes back where it was first put */
+  home?: { x: number; y: number; w: number; h: number }
 }
 
 /** The part of a layer that is not see-through, cut out, with where it was in the picture. */
@@ -162,6 +163,43 @@ async function trimLayer(src: string) {
 
 type Part = { name: string; image: string; id?: string }
 
+/** The pixels of each layer picture, read once, to tell a click on what a layer shows from one on its empty corners */
+const pixelsOf = new Map<string, ImageData | null>()
+function pixels(src: string): ImageData | null | undefined {
+  if (pixelsOf.has(src)) return pixelsOf.get(src)
+  pixelsOf.set(src, null)
+  const img = new Image()
+  img.onload = () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    const context = canvas.getContext('2d')
+    if (!context) return
+    context.drawImage(img, 0, 0)
+    pixelsOf.set(src, context.getImageData(0, 0, canvas.width, canvas.height))
+  }
+  img.src = src
+  return undefined
+}
+
+/** Whether a point (shares of the stage) falls on a shown pixel of the layer, after its turn and flip */
+function showsAt(l: StageLayer, px: number, py: number): boolean {
+  const cx = l.x + l.w / 2
+  const cy = l.y + l.h / 2
+  const turn = (-(l.rotation ?? 0) * Math.PI) / 180
+  const dx = px - cx
+  const dy = py - cy
+  let u = (dx * Math.cos(turn) - dy * Math.sin(turn)) / l.w + 0.5
+  const v = (dx * Math.sin(turn) + dy * Math.cos(turn)) / l.h + 0.5
+  if (u < 0 || u > 1 || v < 0 || v > 1) return false
+  if (l.flipped) u = 1 - u
+  const data = pixels(l.image)
+  if (!data) return true // Not read yet (or no canvas): the layer's box counts
+  const x = Math.min(data.width - 1, Math.floor(u * data.width))
+  const y = Math.min(data.height - 1, Math.floor(v * data.height))
+  return data.data[(y * data.width + x) * 4 + 3] > 24
+}
+
 /** The split layers made ready for the stage: cut to their content, and turned into pixel art if the story is. */
 async function stageLayers(parts: Part[], pixelStyle: boolean): Promise<StageLayer[]> {
   const layer = (part: Part, image: string, box: { x: number; y: number; w: number; h: number }): StageLayer => ({
@@ -196,12 +234,14 @@ const moved = (l: StageLayer) => ({
   edits: l.edits ?? [],
   removed: l.removed,
   cuts: l.cuts ?? [],
+  home: l.home,
 })
 
 /** A layer made ready again, put back where it was moved to, with its repaints */
 const placeAgain = (
   l: StageLayer,
-  m: Omit<ReturnType<typeof moved>, 'rotation' | 'flipped' | 'cuts'> & {
+  m: Omit<ReturnType<typeof moved>, 'rotation' | 'flipped' | 'cuts' | 'home'> & {
+    home?: StageLayer['home']
     rotation?: number
     flipped?: boolean
     cuts?: string[]
@@ -218,6 +258,7 @@ const placeAgain = (
   edits: m.edits,
   removed: m.removed,
   cuts: m.cuts,
+  home: m.home,
 })
 
 /** A picture to put on the stage as a layer, and the layer it was made from, whose place, turn and flip it keeps */
@@ -658,7 +699,9 @@ export default function LayersPage() {
       const h = added.h * scale
       const x = at ? at.x - w / 2 : 0.5 - w / 2
       const y = at ? at.y - h / 2 : 0.97 - h
-      const next = fresh.map((l, i) => (i < layers.length ? placeAgain(l, moved(layers[i])) : { ...l, x, y, w, h }))
+      const next = fresh.map((l, i) =>
+        i < layers.length ? placeAgain(l, moved(layers[i])) : { ...l, x, y, w, h, home: { x, y, w, h } },
+      )
       commit(next)
       setSelected(next.length - 1)
       void keepAct(next)
@@ -993,9 +1036,26 @@ export default function LayersPage() {
   }
 
   const startDrag = (event: ReactPointerEvent, index: number, mode: 'move' | 'resize' | 'rotate') => {
-    // A layer is picked in the list at the side only: the stage moves the picked layer and ignores a click on any
-    // other (that click just reaches the stage, which deselects). The background stays where it is.
-    if (index === 0 || working || index !== selected || shapes.length > 0) return
+    // A click on a layer picks it and can drag it at once, as in image editors. The background stays where it is
+    // (a click on it reaches the stage), and while a part is selected the selection has the pointer.
+    if (index === 0 || working || shapes.length > 0) return
+    if (index !== selected && mode === 'move') {
+      // The front-most layer that shows a pixel here, not just the one whose box is on top
+      const box = stage.current?.getBoundingClientRect()
+      const px = box ? (event.clientX - box.left) / box.width : 0
+      const py = box ? (event.clientY - box.top) / box.height : 0
+      let hit = -1
+      for (let i = layers.length - 1; i > 0 && hit < 0; i--)
+        if (!layers[i].hidden && showsAt(layers[i], px, py)) hit = i
+      if (hit < 0) return // Only the background here: the click reaches the stage
+      event.preventDefault()
+      event.stopPropagation()
+      stage.current?.setPointerCapture(event.pointerId)
+      setSelected(hit)
+      remember()
+      drag.current = { index: hit, mode, px: event.clientX, py: event.clientY, box: layers[hit] }
+      return
+    }
     event.preventDefault()
     event.stopPropagation()
     ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
@@ -1045,6 +1105,10 @@ export default function LayersPage() {
       if (event.ctrlKey || event.metaKey || event.altKey) return
       const target = event.target
       if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]')) return
+      if (event.key === 'Escape') {
+        setSelection(NO_SELECTION) // Esc drops the selection and changes nothing
+        return
+      }
       const found = TOOLS.find((t) => t.key === event.key.toLowerCase())
       if (!found) return
       event.preventDefault()
@@ -1193,7 +1257,7 @@ export default function LayersPage() {
                       ? 'Select a layer to erase from'
                       : `Rub over ${layers[selected]?.name} · Undo takes a stroke back`
                     : shapes.length > 0
-                      ? 'New layer cuts it out · × deletes it · Move drags it'
+                      ? 'New layer cuts it out · Delete part rubs it away · Move drags it · click empty space to let go'
                       : tool === 'rect' || tool === 'lasso'
                         ? selected === null || selected === 0
                           ? 'Select a layer, then draw round a part of it'
@@ -1221,10 +1285,9 @@ export default function LayersPage() {
                   className={styles.tb}
                   onClick={() => void cutSelection('delete')}
                   disabled={working || editing}
-                  title="Delete the selected part from this layer (Delete or Backspace)"
-                  aria-label="Delete"
+                  title="Delete the selected part from this layer (Delete or Backspace). Undo brings it back"
                 >
-                  <CloseIcon />
+                  <TrashIcon /> Delete part
                 </button>
               </>
             )}
@@ -1241,7 +1304,9 @@ export default function LayersPage() {
               type="button"
               className={styles.tb}
               onClick={() =>
-                commit(layers.map((l) => ({ ...l, ...l.start, rotation: 0, flipped: false, hidden: false })))
+                commit(
+                  layers.map((l) => ({ ...l, ...(l.home ?? l.start), rotation: 0, flipped: false, hidden: false })),
+                )
               }
             >
               Reset
@@ -1293,6 +1358,8 @@ export default function LayersPage() {
           <div
             ref={area}
             className={styles.canvasArea}
+            // A click on the empty grey round the canvas lets go of the selection, as in image editors
+            onPointerDown={(event) => event.target === event.currentTarget && setSelection(NO_SELECTION)}
             onWheel={(event) => {
               if (!event.ctrlKey && !event.altKey) return
               event.preventDefault()
@@ -1305,6 +1372,10 @@ export default function LayersPage() {
               style={{ width: side, height: side }}
               tabIndex={0}
               aria-label="The scene"
+              // A layer picked by a click is dragged from here (the stage holds the pointer for it)
+              onPointerMove={moveDrag}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
               onPointerDown={() => setSelection(NO_SELECTION)} // Clicking the picture never picks or drops a layer
               onKeyDown={nudge}
               onDragOver={(event) => {

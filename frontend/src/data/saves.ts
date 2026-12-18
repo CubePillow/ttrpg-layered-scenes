@@ -40,6 +40,8 @@ export type LayerSave = {
   edits?: string[]
   /** What was cut from this layer or out of another to make it ("part removed", "cut out of fox"), which the act's text and prompt mention */
   cuts?: string[]
+  /** For a layer added from the assets: where it was first put (shares of the picture), which Reset goes back to */
+  home?: { x: number; y: number; w: number; h: number }
   /** On the background only: the layers deleted from this act, which the act's text and prompt mention as removed */
   removed?: string[]
 }
