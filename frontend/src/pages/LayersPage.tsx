@@ -1,5 +1,27 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
 import PixelScene from '../components/pixel-scene/PixelScene'
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  CloseIcon,
+  EyeIcon,
+  LassoIcon,
+  MoveIcon,
+  RectangleIcon,
+  RedoIcon,
+  ScissorsIcon,
+  TrashIcon,
+  UndoIcon,
+} from '../components/ui/PixelIcons'
 import {
   ActSteps,
   Button,
@@ -13,7 +35,7 @@ import {
 } from '../components/ui'
 import { GUIDANCE } from '../data/guidance'
 import { roman } from '../data/roman'
-import { editLayer, pixelize, splitImage } from '../api/images'
+import { editLayer, PIXEL_BLOCK, pixelize, splitImage } from '../api/images'
 import { pictureData, storePicture } from '../api/pictures'
 import { clearPicked, loadPicked, type PickedPicture } from '../data/picked'
 import { actStart, loadSave, storeSave, type ActSave, type Save } from '../data/saves'
@@ -24,15 +46,31 @@ import { keptImage, rubAt, shownImage, startRubbing, type Rubbing } from '../dat
 import { library, withProp, type Asset } from '../data/assets'
 import HeroLooks from '../components/heroes/HeroLooks'
 import { resizedBox, rotatedBy } from '../data/layerTransform'
+import { apply, frameBounds, frameChange, placeLike, type Frame, type Point } from '../data/affine'
+import { bakeSelection, previewSelection, selectionOutline, type Shape } from '../data/layerCut'
 import styles from './LayersPage.module.css'
 
 /**
  * The tools on the rail at the left of the scene, like an image editor's: one is in use at a time, and the bar
  * above the scene shows its options. Keys: V, E, R.
  */
-type Tool = 'move' | 'erase' | 'repaint'
-const TOOLS: { id: Tool; icon: string; label: string; key: string; tip: string }[] = [
-  { id: 'move', icon: '✥', label: 'Move', key: 'v', tip: 'Move and resize layers' },
+type Tool = 'move' | 'rect' | 'lasso' | 'erase' | 'repaint'
+const TOOLS: { id: Tool; icon: ReactNode; label: string; key: string; tip: string }[] = [
+  { id: 'move', icon: <MoveIcon />, label: 'Move', key: 'v', tip: 'Move layers and the selected part' },
+  {
+    id: 'rect',
+    icon: <RectangleIcon />,
+    label: 'Rectangle',
+    key: 'm',
+    tip: 'Select a rectangle of the layer. Shift adds, Ctrl takes away',
+  },
+  {
+    id: 'lasso',
+    icon: <LassoIcon />,
+    label: 'Lasso',
+    key: 'l',
+    tip: 'Select a free shape of the layer. Shift adds, Ctrl takes away',
+  },
   { id: 'erase', icon: '🧽', label: 'Eraser', key: 'e', tip: 'Rub out bits the cut-out left' },
   { id: 'repaint', icon: '✎', label: 'Repaint', key: 'r', tip: 'Change a layer by describing it' },
 ]
@@ -47,6 +85,12 @@ const BRUSHES = [
 const MAX_OBJECTS = 8
 /** The smallest a layer can be made, as a share of the picture's width */
 const MIN_SIZE = 0.04
+/** The smallest a selected part can be made, as a share of the picture's width */
+const MIN_PART = 0.01
+/** No selection: the layer it was made on is none */
+/** What is selected on a layer; `frame` is the box round it once it was turned (until then, the bounds of the shapes) */
+type Selection = { layer: number; shapes: Shape[]; frame?: Frame }
+const NO_SELECTION: Selection = { layer: -1, shapes: [] }
 
 const saveId = () => new URLSearchParams(window.location.search).get('save')
 /** `?act=2` opens an act already drawn, to look at its layers and move them again */
@@ -76,7 +120,9 @@ type StageLayer = {
    * Kept here so Undo and Redo bring them back with the layers.
    */
   removed?: string[]
-  /** Where the split put it, for Reset */
+  /** What was cut from this layer or out of another to make it, which the act's text and prompt mention: "part removed" */
+  cuts?: string[]
+  /** Where the split put it: the saved move and resize are kept relative to this */
   start: { x: number; y: number; w: number; h: number }
 }
 
@@ -149,12 +195,17 @@ const moved = (l: StageLayer) => ({
   hidden: l.hidden,
   edits: l.edits ?? [],
   removed: l.removed,
+  cuts: l.cuts ?? [],
 })
 
 /** A layer made ready again, put back where it was moved to, with its repaints */
 const placeAgain = (
   l: StageLayer,
-  m: Omit<ReturnType<typeof moved>, 'rotation' | 'flipped'> & { rotation?: number; flipped?: boolean },
+  m: Omit<ReturnType<typeof moved>, 'rotation' | 'flipped' | 'cuts'> & {
+    rotation?: number
+    flipped?: boolean
+    cuts?: string[]
+  },
 ): StageLayer => ({
   ...l,
   x: l.x + m.dx,
@@ -166,16 +217,46 @@ const placeAgain = (
   hidden: m.hidden,
   edits: m.edits,
   removed: m.removed,
+  cuts: m.cuts,
 })
 
-/** The repaints and deletions, as short notes: "tree: autumn leaves", "cat: removed" */
-const changeNotes = (layers: { name: string; edits?: string[]; removed?: string[] }[]) => [
+/** A picture to put on the stage as a layer, and the layer it was made from, whose place, turn and flip it keeps */
+type Entry = {
+  part: Part
+  from: StageLayer
+  /** A new picture is cut to its content again and put where `from` showed it; one that is not new is put back as it was */
+  changed: boolean
+  /** What the layer has apart from what `from` had: a layer cut out of another has no repaints, for one */
+  extra?: Partial<StageLayer>
+}
+
+/**
+ * The layers made ready again with some pictures changed or added (every layer is cut or pixelized again, so
+ * they keep sharing one pixel grid and palette), each one in the place it had.
+ */
+async function restage(entries: Entry[], pixelStyle: boolean): Promise<StageLayer[]> {
+  const fresh = await stageLayers(
+    entries.map((e) => e.part),
+    pixelStyle,
+  )
+  if (fresh.length !== entries.length) throw new Error('A layer was left with nothing in it.')
+  return fresh.map((l, i) => {
+    const { from, changed, extra } = entries[i]
+    if (!changed) return placeAgain(l, moved(from))
+    const { hidden, edits, removed, cuts } = from
+    return { ...l, ...placeLike(from, l.start), hidden, edits, removed, cuts, ...extra }
+  })
+}
+
+/** The repaints, deletions and cuts, as short notes: "tree: autumn leaves", "cat: removed", "fox: part removed" */
+const changeNotes = (layers: { name: string; edits?: string[]; removed?: string[]; cuts?: string[] }[]) => [
   ...layers.flatMap((l) => (l.edits ?? []).map((e) => `${l.name}: ${e}`)),
   ...layers.flatMap((l) => (l.removed ?? []).map((name) => `${name}: removed`)),
+  ...layers.flatMap((l) => (l.cuts ?? []).map((c) => `${l.name}: ${c}`)),
 ]
 
 /** The repaints and deletions as lines added to the act's text: " tree: autumn leaves. cat: removed." */
-const repaintLines = (layers: { name: string; edits?: string[]; removed?: string[] }[]) =>
+const repaintLines = (layers: { name: string; edits?: string[]; removed?: string[]; cuts?: string[] }[]) =>
   changeNotes(layers)
     .map((note) => ` ${note}.`)
     .join('')
@@ -204,6 +285,21 @@ function promptWithEdits(base: string, layers: StageLayer[]) {
   return [base, ...added].join(', ')
 }
 
+/** Where a frame sits on the stage, as a layer's box does */
+const frameStyle = (f: Frame) => ({
+  left: `${f.x * 100}%`,
+  top: `${f.y * 100}%`,
+  width: `${f.w * 100}%`,
+  height: `${f.h * 100}%`,
+  transform: f.rotation ? `rotate(${f.rotation}deg)` : undefined,
+})
+
+/** A shape of the selection after the stage changed by `change` */
+const followShape = (s: Shape, change: Parameters<typeof apply>[0]): Shape => ({
+  op: s.op,
+  polygon: s.polygon.map((point) => apply(change, point)),
+})
+
 /**
  * The picked picture, split into a background and one layer per object.
  * Every object layer can then be dragged to move it and resized from its corner.
@@ -231,10 +327,11 @@ export default function LayersPage() {
   ]
   const [layers, setLayers] = useState<StageLayer[]>([])
   const [selected, setSelected] = useState<number | null>(null)
-  const [splitting, setSplitting] = useState(false)
-  /** A short message in the toolbar, such as what was just deleted */
+  /** A short message in the options bar, such as what was just kept */
   const [notice, setNotice] = useState<string | null>(null)
   const noticeTimer = useRef<number | undefined>(undefined)
+  const [splitting, setSplitting] = useState(false)
+  /** A short message in the toolbar, such as what was just deleted */
   /** Changing the selected layer by a text instruction */
   const [editText, setEditText] = useState('')
   const [editing, setEditing] = useState(false)
@@ -275,6 +372,43 @@ export default function LayersPage() {
   const erasing = tool === 'erase'
   const [brush, setBrush] = useState(BRUSHES[1].px)
   const rubbing = useRef<{ index: number; r: Rubbing; frame: number } | null>(null)
+  /** The selection on the stage (shares of the picture), and the layer it was made on */
+  const [selection, setSelection] = useState<Selection>(NO_SELECTION)
+  const shapes = selected !== null && selection.layer === selected ? selection.shapes : NO_SELECTION.shapes
+  const turnedFrame = selected !== null && selection.layer === selected ? selection.frame : undefined
+  /** The shape being drawn, and how: the tool, whether it adds or subtracts, and the shapes kept from before */
+  const [draft, setDraft] = useState<{ shape: Shape; keep: Shape[] } | null>(null)
+  const sketch = useRef<{
+    tool: 'rect' | 'lasso'
+    op: Shape['op']
+    keep: Shape[]
+    plain: boolean
+    start: Point
+    points: Point[]
+    moved: boolean
+  } | null>(null)
+  /** The selected part, lifted out of the picture only to show it move: nothing is cut until it is let go */
+  const [made, setMade] = useState<{
+    shapes: Shape[]
+    layer: StageLayer
+    frame: Frame
+    rest: string
+    part: string
+  } | null>(null)
+  /** Where the selected part is now, while it is dragged and until its new picture is ready */
+  const [lifted, setLifted] = useState<Frame | null>(null)
+  const grab = useRef<{
+    mode: 'move' | 'resize' | 'rotate'
+    px: number
+    py: number
+    frame: Frame
+    latest: Frame
+  } | null>(null)
+  /** A cut is being made: the stage waits for it */
+  const [working, setWorking] = useState(false)
+  /** The layer whose name is being typed over, after a double click */
+  const [renaming, setRenaming] = useState<{ index: number; text: string } | null>(null)
+  const renameCancelled = useRef(false)
 
   useEffect(() => {
     if (!id) return
@@ -381,16 +515,16 @@ export default function LayersPage() {
     setSplitting(false)
   }
 
-  /** Earlier versions of the layers, newest last, for Undo */
-  const history = useRef<StageLayer[][]>([])
+  /** Earlier versions of the layers, each with the selection that was there, newest last, for Undo */
+  const history = useRef<{ layers: StageLayer[]; selection: Selection }[]>([])
   const [undoCount, setUndoCount] = useState(0)
   /** Steps taken back by Undo, newest last, for Redo */
-  const future = useRef<StageLayer[][]>([])
+  const future = useRef<{ layers: StageLayer[]; selection: Selection }[]>([])
   const [redoCount, setRedoCount] = useState(0)
 
   /** Remembers the layers as they are now, so the next change can be undone */
   const remember = () => {
-    history.current = [...history.current.slice(-49), layers]
+    history.current = [...history.current.slice(-49), { layers, selection }]
     setUndoCount(history.current.length)
     // A new change ends the steps Redo could bring back
     future.current = []
@@ -401,6 +535,7 @@ export default function LayersPage() {
   const commit = (next: StageLayer[]) => {
     remember()
     setLayers(next)
+    setSelection(NO_SELECTION)
     setSaving('idle')
     saveSoon()
   }
@@ -425,9 +560,12 @@ export default function LayersPage() {
   }
 
   /** Shows an earlier or later version of the layers */
-  const show = (version: StageLayer[]) => {
+  const show = (version: StageLayer[], kept: Selection = NO_SELECTION) => {
     setLayers(version)
-    const still = selected !== null && selected < version.length ? selected : null
+    // Undo and Redo bring back the selection of that step, as they bring back its layers
+    setSelection(kept.layer < version.length ? kept : NO_SELECTION)
+    const was = kept.shapes.length > 0 && kept.layer < version.length ? kept.layer : selected
+    const still = was !== null && was < version.length ? was : null
     setSelected(still)
     // The repaint box shows the instruction of the version now shown
     setEditText(still === null ? '' : (version[still].edits?.at(-1) ?? ''))
@@ -441,6 +579,7 @@ export default function LayersPage() {
     future.current = []
     setUndoCount(0)
     setRedoCount(0)
+    setSelection(NO_SELECTION)
     setLayers([])
   }
 
@@ -448,20 +587,20 @@ export default function LayersPage() {
     const last = history.current.at(-1)
     if (!last) return
     history.current = history.current.slice(0, -1)
-    future.current = [...future.current, layers]
+    future.current = [...future.current, { layers, selection }]
     setUndoCount(history.current.length)
     setRedoCount(future.current.length)
-    show(last)
+    show(last.layers, last.selection)
   }
 
   const redo = () => {
     const next = future.current.at(-1)
     if (!next) return
     future.current = future.current.slice(0, -1)
-    history.current = [...history.current, layers]
+    history.current = [...history.current, { layers, selection }]
     setUndoCount(history.current.length)
     setRedoCount(future.current.length)
-    show(next)
+    show(next.layers, next.selection)
   }
 
   /**
@@ -471,7 +610,7 @@ export default function LayersPage() {
   const repaint = async () => {
     const index = selected
     const text = editText.trim()
-    if (index === null || !text || editing) return
+    if (index === null || !text || editing || working) return
     setEditing(true)
     setEditNote(null)
     setError(null)
@@ -552,7 +691,9 @@ export default function LayersPage() {
       const next: Save = { ...save, play: withProp(save.play, l.name, pictureId, crypto.randomUUID()) }
       await storeSave(id, next)
       setSave(next)
-      setNotice(`Kept ${l.name} in the assets (on the left): use it in any act.`)
+      setNotice(`Kept ${l.name} in the assets: use it in any act.`)
+      window.clearTimeout(noticeTimer.current)
+      noticeTimer.current = window.setTimeout(() => setNotice(null), 4000)
     } catch (failure) {
       setError((failure as Error).message)
     }
@@ -568,18 +709,210 @@ export default function LayersPage() {
       .map((l, i) => (i === 0 ? { ...l, removed: [...(l.removed ?? []), layers[index].name] } : l))
     commit(next)
     void keepAct(next) // Kept at once, like a repaint, so the text and prompt follow
-    // Keep a layer selected, so the side panel stays; the note says how to get the deleted one back
+    // Keep a layer selected, so the side panel stays
     setSelected(next.length > 1 ? Math.min(index, next.length - 1) : null)
-    setNotice(`Deleted ${layers[index].name}. Undo brings it back.`)
-    window.clearTimeout(noticeTimer.current)
-    noticeTimer.current = window.setTimeout(() => setNotice(null), 4000)
   }
 
-  /** A short message in the toolbar that goes away by itself */
-  const flash = (message: string) => {
-    setNotice(message)
-    window.clearTimeout(noticeTimer.current)
-    noticeTimer.current = window.setTimeout(() => setNotice(null), 4000)
+  const chosen = selected !== null ? layers[selected] : undefined
+  /** The selected part of the chosen layer, once it is made ready to be shown moving */
+  const part = made && made.layer === chosen && made.shapes === shapes ? made : null
+  /** What the outline shows: the selection, or while a shape is drawn the selection it is being added to or cut from */
+  const shownShapes = useMemo(() => (draft ? [...draft.keep, draft.shape] : shapes), [draft, shapes])
+  const outline = useMemo(() => selectionOutline(shownShapes), [shownShapes])
+  useEffect(() => {
+    if (!chosen || shapes.length === 0) return
+    let current = true
+    previewSelection(chosen.image, chosen, shapes, turnedFrame)
+      .then((lifted) => current && lifted && setMade({ shapes, layer: chosen, ...lifted }))
+      .catch(() => undefined)
+    return () => {
+      current = false
+    }
+  }, [chosen, shapes, turnedFrame])
+
+  /**
+   * Cuts the selection out of the selected layer. `merge` puts it back where `after` says (moved, resized, turned or
+   * flipped), `split` makes a layer of it, `delete` drops it. Every layer is made ready again, as for a repaint,
+   * and the whole thing is one step for Undo.
+   */
+  const cutSelection = async (wanted: 'merge' | 'split' | 'delete', after?: Frame) => {
+    const index = selected
+    if (index === null || shapes.length === 0 || working || editing) return
+    const old = layers[index]
+    const change = after && part ? frameChange(part.frame, after) : null
+    setWorking(true)
+    setError(null)
+    try {
+      const baked = await bakeSelection(old.source, old, shapes, pixelStyle ? PIXEL_BLOCK : 1, wanted, change)
+      if (typeof baked === 'string') return // Nothing of this layer selected, or all of it: nothing to change
+      const entries: Entry[] = layers.map((l, i) =>
+        i === index
+          ? {
+              part: { name: l.name, image: baked.rest },
+              from: l,
+              changed: true,
+              extra: wanted === 'delete' ? { cuts: [...(l.cuts ?? []), 'part removed'] } : undefined,
+            }
+          : { part: { name: l.name, image: l.source, id: l.sourceId }, from: l, changed: false },
+      )
+      let name = ''
+      if (wanted === 'split' && baked.part) {
+        const used = layers.map((l) => Number(/^Selection (\d+)$/.exec(l.name)?.[1] ?? 0))
+        name = `Selection ${Math.max(0, ...used) + 1}`
+        const extra = { edits: [], removed: undefined, cuts: [`cut out of ${old.name}`] }
+        entries.splice(index + 1, 0, { part: { name, image: baked.part }, from: old, changed: true, extra })
+      }
+      const next = await restage(entries, pixelStyle)
+      commit(next)
+      void keepAct(next)
+      if (wanted === 'merge' && change) {
+        // The outline goes with the part, and the box round it stays turned with it (a flip mirrors the part, not the box)
+        setSelection({
+          layer: index,
+          shapes: shapes.map((s) => followShape(s, change)),
+          frame: after && { ...after, flipped: false },
+        })
+      } else if (wanted === 'split') {
+        setSelected(index + 1)
+        setEditText('')
+      }
+    } catch (failure) {
+      setError((failure as Error).message)
+    } finally {
+      setLifted(null)
+      setWorking(false)
+    }
+  }
+
+  /** Starts dragging the selected part (inside its frame), resizing it from the corner or turning it by the round handle */
+  const startPart = (event: ReactPointerEvent, mode: 'move' | 'resize' | 'rotate') => {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!part || working) return
+    ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+    grab.current = { mode, px: event.clientX, py: event.clientY, frame: part.frame, latest: part.frame }
+    setLifted(part.frame)
+  }
+
+  const movePart = (event: ReactPointerEvent) => {
+    const g = grab.current
+    const area = stage.current
+    const size = area?.getBoundingClientRect()
+    if (!g || !area || !size) return
+    const dx = (event.clientX - g.px) / size.width
+    const dy = (event.clientY - g.py) / size.height
+    const box = g.frame
+    let next: Frame
+    if (g.mode === 'move') {
+      // The picture is all there is to keep a part in: the part stops at its edge instead of being cut off by it
+      const b = frameBounds(box)
+      next = {
+        ...box,
+        x: box.x + Math.min(1 - b.x1, Math.max(-b.x0, dx)),
+        y: box.y + Math.min(1 - b.y1, Math.max(-b.y0, dy)),
+      }
+    } else if (g.mode === 'resize') {
+      next = { ...box, ...resizedBox(box, box.rotation, dx, dy, MIN_PART) }
+    } else {
+      const centre = {
+        x: size.left + area.clientLeft + (box.x + box.w / 2) * area.clientWidth,
+        y: size.top + area.clientTop + (box.y + box.h / 2) * area.clientHeight,
+      }
+      next = {
+        ...box,
+        rotation: rotatedBy(box.rotation, centre, { x: g.px, y: g.py }, { x: event.clientX, y: event.clientY }),
+      }
+    }
+    // Resizing and turning stop where the part would reach past the picture (a little give for rounding)
+    const b = frameBounds(next)
+    const e = 1e-6
+    if (g.mode === 'move' || (b.x0 >= -e && b.y0 >= -e && b.x1 <= 1 + e && b.y1 <= 1 + e)) g.latest = next
+    setLifted(g.latest)
+  }
+
+  /** Letting go cuts the part out and draws it again where it was left; a click without a move changes nothing */
+  const endPart = () => {
+    const g = grab.current
+    grab.current = null
+    if (!g) return
+    if (g.latest === g.frame) setLifted(null)
+    else void cutSelection('merge', g.latest)
+  }
+
+  const flipPart = () => {
+    if (!part || working) return
+    const after = { ...part.frame, flipped: !part.frame.flipped }
+    setLifted(after)
+    void cutSelection('merge', after)
+  }
+
+  /** The outline drawn so far: the corners of the rectangle, or the lasso's points */
+  const outlineOf = (s: { tool: 'rect' | 'lasso'; start: Point; points: Point[] }) => {
+    if (s.tool === 'lasso') return s.points
+    const b = s.points[s.points.length - 1]
+    return [s.start, { x: b.x, y: s.start.y }, b, { x: s.start.x, y: b.y }]
+  }
+
+  /** A point of the stage as a share of the picture */
+  const pointOf = (event: ReactPointerEvent<SVGSVGElement>): Point => {
+    const box = event.currentTarget.getBoundingClientRect()
+    return { x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height }
+  }
+
+  /**
+   * Starts a selection. A plain drag makes a new one; with Shift it is added to the one there is,
+   * with Ctrl (or Cmd) it is taken out of it; a plain click without a drag deselects.
+   */
+  const startSketch = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if ((tool !== 'rect' && tool !== 'lasso') || working || arrangeOnly) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (selected === null) return // Select from a layer picked in the list
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const op = event.shiftKey ? 'add' : event.ctrlKey || event.metaKey ? 'subtract' : null
+    const start = pointOf(event)
+    sketch.current = { tool, op: op ?? 'add', keep: op ? shapes : [], plain: !op, start, points: [start], moved: false }
+  }
+
+  const moveSketch = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const s = sketch.current
+    if (!s) return
+    const point = pointOf(event)
+    if (Math.hypot(point.x - s.start.x, point.y - s.start.y) > 0.005) s.moved = true
+    if (!s.moved) return
+    if (s.tool === 'rect') {
+      s.points = [s.start, point]
+    } else if (
+      Math.hypot(point.x - s.points[s.points.length - 1].x, point.y - s.points[s.points.length - 1].y) > 0.003
+    ) {
+      s.points = [...s.points, point]
+    }
+    setDraft({ shape: { op: s.op, polygon: outlineOf(s) }, keep: s.keep })
+  }
+
+  const endSketch = () => {
+    const s = sketch.current
+    sketch.current = null
+    setDraft(null)
+    if (!s || selected === null) return
+    if (!s.moved) {
+      if (s.plain) setSelection(NO_SELECTION)
+      return
+    }
+    const polygon = outlineOf(s)
+    if (polygon.length >= 3) setSelection({ layer: selected, shapes: [...s.keep, { op: s.op, polygon }] })
+  }
+
+  /** Keeps the name typed over a layer's name, unless it is empty or was given up with Escape */
+  const finishRename = () => {
+    const r = renaming
+    setRenaming(null)
+    if (renameCancelled.current) {
+      renameCancelled.current = false
+      return
+    }
+    const name = r?.text.trim()
+    if (r && name && name !== layers[r.index]?.name) change(r.index, { name })
   }
 
   /** Saves the scene as one PNG, or every shown layer as its own PNG in a ZIP, named after the story and the act */
@@ -593,10 +926,8 @@ export default function LayersPage() {
       const baseName = `${fileSafe(save?.setup.title ?? 'scene')}-act-${act}`
       if (kind === 'scene') {
         await exportScenePng(layers, size, pixelStyle, baseName)
-        flash('Saved the scene as a PNG.')
       } else {
         await exportLayersZip(layers, size, pixelStyle, baseName)
-        flash('Saved every shown layer as a PNG, in one ZIP.')
       }
     } catch {
       setError('The export did not work. Please try again.')
@@ -662,10 +993,11 @@ export default function LayersPage() {
   }
 
   const startDrag = (event: ReactPointerEvent, index: number, mode: 'move' | 'resize' | 'rotate') => {
-    if (index === 0) return // The background stays where it is
+    // A layer is picked in the list at the side only: the stage moves the picked layer and ignores a click on any
+    // other (that click just reaches the stage, which deselects). The background stays where it is.
+    if (index === 0 || working || index !== selected || shapes.length > 0) return
     event.preventDefault()
     event.stopPropagation()
-    setSelected(index)
     ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
     remember()
     drag.current = { index, mode, px: event.clientX, py: event.clientY, box: layers[index] }
@@ -781,8 +1113,13 @@ export default function LayersPage() {
     saveSoon()
   }
 
-  /** Arrow keys nudge the selected layer; Shift moves it further */
+  /** Delete or Backspace deletes the selected part; arrow keys nudge the selected layer, and Shift moves it further */
   const nudge = (event: KeyboardEvent) => {
+    if ((event.key === 'Delete' || event.key === 'Backspace') && shapes.length > 0) {
+      event.preventDefault()
+      void cutSelection('delete')
+      return
+    }
     if (selected === null || selected === 0) return
     const step = event.shiftKey ? 0.05 : 0.01
     const moves: Record<string, [number, number]> = {
@@ -855,19 +1192,50 @@ export default function LayersPage() {
                     ? selected === null || selected === 0
                       ? 'Select a layer to erase from'
                       : `Rub over ${layers[selected]?.name} · Undo takes a stroke back`
-                    : tool === 'repaint'
-                      ? selected === null
-                        ? 'Select a layer to repaint'
-                        : 'Describe the change under Selected layer'
-                      : 'Drag to move · corner resizes · round handle turns · ⇋ flips · arrows nudge')}
+                    : shapes.length > 0
+                      ? 'New layer cuts it out · × deletes it · Move drags it'
+                      : tool === 'rect' || tool === 'lasso'
+                        ? selected === null || selected === 0
+                          ? 'Select a layer, then draw round a part of it'
+                          : `Draw round a part of ${layers[selected]?.name} · Shift adds · Ctrl takes away`
+                        : tool === 'repaint'
+                          ? selected === null
+                            ? 'Select a layer to repaint'
+                            : 'Describe the change under Selected layer'
+                          : 'Drag to move · corner resizes · round handle turns · ⇋ flips · arrows nudge')}
             </span>
+            {shapes.length > 0 && !arrangeOnly && (
+              <>
+                <button
+                  type="button"
+                  className={styles.tb}
+                  onClick={() => void cutSelection('split')}
+                  disabled={working || editing}
+                  title="Make the selected part a layer of its own, above this one"
+                  aria-label="Cut to new layer"
+                >
+                  <ScissorsIcon /> New layer
+                </button>
+                <button
+                  type="button"
+                  className={styles.tb}
+                  onClick={() => void cutSelection('delete')}
+                  disabled={working || editing}
+                  title="Delete the selected part from this layer (Delete or Backspace)"
+                  aria-label="Delete"
+                >
+                  <CloseIcon />
+                </button>
+              </>
+            )}
+            {working && <span className={styles.hint}>Working…</span>}
           </div>
           <div className={styles.actions}>
             <button type="button" className={styles.tb} onClick={undo} disabled={undoCount === 0} title="Undo (Ctrl+Z)">
-              ↶ Undo
+              <UndoIcon /> Undo
             </button>
             <button type="button" className={styles.tb} onClick={redo} disabled={redoCount === 0} title="Redo (Ctrl+Y)">
-              ↷ Redo
+              <RedoIcon /> Redo
             </button>
             <button
               type="button"
@@ -912,6 +1280,7 @@ export default function LayersPage() {
                   type="button"
                   className={styles.railTool}
                   aria-pressed={tool === t.id}
+                  aria-label={t.id === 'repaint' ? 'Repaint tool' : t.label} // Not the same name as the Repaint button
                   title={`${t.label} (${t.key.toUpperCase()}) · ${t.tip}`}
                   onClick={() => pickTool(t.id)}
                 >
@@ -935,8 +1304,8 @@ export default function LayersPage() {
               className={`${styles.stage} ${erasing ? styles.erasing : ''}`}
               style={{ width: side, height: side }}
               tabIndex={0}
-              aria-label="The scene: drag a layer to move it, drag its corner to resize it, arrow keys nudge it"
-              onPointerDown={() => setSelected(null)}
+              aria-label="The scene"
+              onPointerDown={() => setSelection(NO_SELECTION)} // Clicking the picture never picks or drops a layer
               onKeyDown={nudge}
               onDragOver={(event) => {
                 if (event.dataTransfer.types.includes('text/asset-id')) event.preventDefault()
@@ -954,71 +1323,173 @@ export default function LayersPage() {
             >
               {layers.map((l, i) =>
                 l.hidden ? null : (
-                  <div
-                    key={l.name + i}
-                    className={`${styles.layer} ${i === 0 ? styles.background : ''} ${selected === i ? styles.selected : ''}`}
-                    style={{
-                      left: percent(l.x),
-                      top: percent(l.y),
-                      width: percent(l.w),
-                      height: percent(l.h),
-                      transform: l.rotation ? `rotate(${l.rotation}deg)` : undefined,
-                    }}
-                    onPointerDown={(e) =>
-                      !erasing
-                        ? startDrag(e, i, 'move')
-                        : selected === i
-                          ? void startRub(e, i)
-                          : (e.stopPropagation(), setSelected(i))
-                    }
-                    onPointerMove={(e) => (rubbing.current ? moveRub(e) : moveDrag(e))}
-                    onPointerUp={() => (rubbing.current ? endRub() : endDrag())}
-                    onPointerCancel={() => (rubbing.current ? endRub() : endDrag())}
-                  >
-                    <img
-                      src={l.image}
-                      alt={l.name}
-                      draggable={false}
-                      className={pixelStyle ? styles.pixel : undefined}
-                      style={l.flipped ? { transform: 'scaleX(-1)' } : undefined}
-                      onLoad={i === 0 ? (e) => setNatural(e.currentTarget.naturalWidth || 1024) : undefined}
-                    />
-                    {selected === i && i > 0 && !erasing && (
-                      <span
-                        className={styles.turn}
-                        aria-hidden="true"
-                        onPointerDown={(e) => startDrag(e, i, 'rotate')}
-                        onPointerMove={moveDrag}
-                        onPointerUp={endDrag}
-                        onPointerCancel={endDrag}
+                  <Fragment key={l.name + i}>
+                    <div
+                      className={`${styles.layer} ${i === 0 ? styles.background : ''} ${selected === i && shapes.length === 0 ? styles.selected : ''}`}
+                      style={{
+                        left: percent(l.x),
+                        top: percent(l.y),
+                        width: percent(l.w),
+                        height: percent(l.h),
+                        transform: l.rotation ? `rotate(${l.rotation}deg)` : undefined,
+                      }}
+                      onPointerDown={(e) =>
+                        !erasing
+                          ? startDrag(e, i, 'move')
+                          : selected === i
+                            ? void startRub(e, i)
+                            : (e.stopPropagation(), setSelected(i))
+                      }
+                      onPointerMove={(e) => (rubbing.current ? moveRub(e) : moveDrag(e))}
+                      onPointerUp={() => (rubbing.current ? endRub() : endDrag())}
+                      onPointerCancel={() => (rubbing.current ? endRub() : endDrag())}
+                    >
+                      <img
+                        src={selected === i && lifted && part ? part.rest : l.image}
+                        alt={l.name}
+                        draggable={false}
+                        className={pixelStyle ? styles.pixel : undefined}
+                        style={l.flipped ? { transform: 'scaleX(-1)' } : undefined}
+                        onLoad={i === 0 ? (e) => setNatural(e.currentTarget.naturalWidth || 1024) : undefined}
                       />
+                      {selected === i && i > 0 && !erasing && shapes.length === 0 && (
+                        <span
+                          className={styles.turn}
+                          aria-hidden="true"
+                          onPointerDown={(e) => startDrag(e, i, 'rotate')}
+                          onPointerMove={moveDrag}
+                          onPointerUp={endDrag}
+                          onPointerCancel={endDrag}
+                        />
+                      )}
+                      {selected === i && i > 0 && !erasing && shapes.length === 0 && (
+                        // A plain click: its pointer-down must not start a move or deselect the layer
+                        <button
+                          type="button"
+                          className={styles.flip}
+                          aria-label={`Flip ${l.name}`}
+                          title="Flip left to right"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={() => change(i, { flipped: !l.flipped })}
+                        >
+                          <FlipIcon />
+                        </button>
+                      )}
+                      {selected === i && !erasing && shapes.length === 0 && (
+                        <span
+                          className={styles.handle}
+                          aria-hidden="true"
+                          onPointerDown={(e) => startDrag(e, i, 'resize')}
+                          onPointerMove={moveDrag}
+                          onPointerUp={endDrag}
+                          onPointerCancel={endDrag}
+                        />
+                      )}
+                    </div>
+                    {selected === i && lifted && part && (
+                      // The selected part while it is dragged, drawn as a layer is, in front of the layer it comes from
+                      <div className={`${styles.layer} ${styles.lifted}`} style={frameStyle(lifted)} aria-hidden="true">
+                        <img
+                          src={part.part}
+                          alt=""
+                          draggable={false}
+                          className={pixelStyle ? styles.pixel : undefined}
+                          style={lifted.flipped ? { transform: 'scaleX(-1)' } : undefined}
+                        />
+                      </div>
                     )}
-                    {selected === i && i > 0 && !erasing && (
-                      // A plain click: its pointer-down must not start a move or deselect the layer
-                      <button
-                        type="button"
-                        className={styles.flip}
-                        aria-label={`Flip ${l.name}`}
-                        title="Flip left to right"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => change(i, { flipped: !l.flipped })}
-                      >
-                        <FlipIcon />
-                      </button>
-                    )}
-                    {selected === i && !erasing && (
-                      <span
-                        className={styles.handle}
-                        aria-hidden="true"
-                        onPointerDown={(e) => startDrag(e, i, 'resize')}
-                        onPointerMove={moveDrag}
-                        onPointerUp={endDrag}
-                        onPointerCancel={endDrag}
-                      />
-                    )}
-                  </div>
+                  </Fragment>
                 ),
               )}
+              {tool === 'move' && !arrangeOnly && part && (
+                <div
+                  className={styles.partFrame}
+                  style={frameStyle(lifted ?? part.frame)}
+                  role="group"
+                  aria-label="The selected part: drag to move it, drag the corner to resize it, drag the round handle to rotate it"
+                  onPointerDown={(e) => startPart(e, 'move')}
+                  onPointerMove={movePart}
+                  onPointerUp={endPart}
+                  onPointerCancel={endPart}
+                >
+                  <span
+                    className={styles.turn}
+                    aria-hidden="true"
+                    onPointerDown={(e) => startPart(e, 'rotate')}
+                    onPointerMove={movePart}
+                    onPointerUp={endPart}
+                    onPointerCancel={endPart}
+                  />
+                  <button
+                    type="button"
+                    className={styles.flip}
+                    aria-label="Flip the selected part"
+                    title="Flip left to right"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={flipPart}
+                  >
+                    <FlipIcon />
+                  </button>
+                  <span
+                    className={styles.handle}
+                    aria-hidden="true"
+                    onPointerDown={(e) => startPart(e, 'resize')}
+                    onPointerMove={movePart}
+                    onPointerUp={endPart}
+                    onPointerCancel={endPart}
+                  />
+                </div>
+              )}
+              <svg
+                className={styles.outline}
+                viewBox="0 0 1 1"
+                preserveAspectRatio="none"
+                style={{
+                  pointerEvents: (tool === 'rect' || tool === 'lasso') && !arrangeOnly ? 'auto' : 'none',
+                  cursor: 'crosshair',
+                }}
+                aria-hidden="true"
+                data-testid="selection"
+                onPointerDown={startSketch}
+                onPointerMove={moveSketch}
+                onPointerUp={endSketch}
+                onPointerCancel={endSketch}
+              >
+                {outline.length > 0 &&
+                  (() => {
+                    // The outline goes with the part while it is dragged
+                    const change = lifted && part && !draft ? frameChange(part.frame, lifted) : null
+                    const d = outline
+                      .map(
+                        (ring) =>
+                          'M' +
+                          ring
+                            .map((point) => {
+                              const p = change ? apply(change, point) : point
+                              return `${p.x} ${p.y}`
+                            })
+                            .join('L') +
+                          'Z',
+                      )
+                      .join('')
+                    return (
+                      <>
+                        <path
+                          d={d}
+                          fillRule="evenodd"
+                          className={styles.outlineLight}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <path
+                          d={d}
+                          fillRule="evenodd"
+                          className={styles.outlineDark}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </>
+                    )
+                  })()}
+              </svg>
             </div>
           </div>
           <div className={styles.side}>
@@ -1031,10 +1502,39 @@ export default function LayersPage() {
                   .reverse()
                   .map(([l, i]) => (
                     <li key={l.name + i} className={selected === i ? styles.current : undefined}>
-                      <button type="button" className={styles.layerName} onClick={() => setSelected(i)}>
-                        <img src={l.image} alt="" className={pixelStyle ? styles.pixel : undefined} />
-                        {l.name}
-                      </button>
+                      {renaming?.index === i ? (
+                        <span className={styles.layerName}>
+                          <img src={l.image} alt="" className={pixelStyle ? styles.pixel : undefined} />
+                          <input
+                            className={styles.nameInput}
+                            aria-label={`Rename ${l.name}`}
+                            value={renaming.text}
+                            maxLength={40}
+                            autoFocus
+                            onFocus={(e) => e.target.select()}
+                            onChange={(e) => setRenaming({ index: i, text: e.target.value })}
+                            onBlur={finishRename}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') finishRename()
+                              if (e.key === 'Escape') {
+                                renameCancelled.current = true
+                                finishRename()
+                              }
+                            }}
+                          />
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className={styles.layerName}
+                          title={arrangeOnly ? undefined : 'Double-click to rename'}
+                          onClick={() => setSelected(i)}
+                          onDoubleClick={() => !arrangeOnly && setRenaming({ index: i, text: l.name })}
+                        >
+                          <img src={l.image} alt="" className={pixelStyle ? styles.pixel : undefined} />
+                          {l.name}
+                        </button>
+                      )}
                       <span className={styles.tools}>
                         {i > 0 && (
                           <>
@@ -1046,7 +1546,7 @@ export default function LayersPage() {
                               disabled={i === layers.length - 1}
                               onClick={() => reorder(i, 1)}
                             >
-                              ▲
+                              <ArrowUpIcon />
                             </button>
                             <button
                               type="button"
@@ -1056,7 +1556,7 @@ export default function LayersPage() {
                               disabled={i === 1}
                               onClick={() => reorder(i, -1)}
                             >
-                              ▼
+                              <ArrowDownIcon />
                             </button>
                           </>
                         )}
@@ -1078,7 +1578,7 @@ export default function LayersPage() {
                             title="Delete this layer"
                             onClick={() => remove(i)}
                           >
-                            <BinIcon />
+                            <TrashIcon />
                           </button>
                         )}
                       </span>
@@ -1337,27 +1837,6 @@ export default function LayersPage() {
   )
 }
 
-/** A small pixel eye; struck through when the layer is hidden. */
-function EyeIcon({ open }: { open: boolean }) {
-  return (
-    <svg width="18" height="14" viewBox="0 0 9 7" shapeRendering="crispEdges" aria-hidden="true" fill="currentColor">
-      <rect x="3" y="1" width="3" height="1" />
-      <rect x="1" y="2" width="2" height="1" />
-      <rect x="6" y="2" width="2" height="1" />
-      <rect x="0" y="3" width="1" height="1" />
-      <rect x="8" y="3" width="1" height="1" />
-      <rect x="1" y="4" width="2" height="1" />
-      <rect x="6" y="4" width="2" height="1" />
-      <rect x="3" y="5" width="3" height="1" />
-      {open ? (
-        <rect x="4" y="3" width="1" height="1" />
-      ) : (
-        <path d="M0 6h1v1H0zM1 5h1v1H1zM7 1h1v1H7zM8 0h1v1H8zM2 4h1v1H2zM3 3h1v1H3zM5 3h1v1H5zM6 2h1v1H6zM4 3h1v1H4z" />
-      )}
-    </svg>
-  )
-}
-
 /** A solid and an outlined pixel triangle on either side of a dashed line: the picture turned over. */
 function FlipIcon() {
   return (
@@ -1383,20 +1862,6 @@ function FlipIcon() {
       <rect x="5" y="4" width="1" height="1" />
       <rect x="5" y="6" width="1" height="1" />
       <rect x="5" y="8" width="1" height="1" />
-    </svg>
-  )
-}
-
-/** A small pixel bin. */
-function BinIcon() {
-  return (
-    <svg width="12" height="14" viewBox="0 0 6 7" shapeRendering="crispEdges" aria-hidden="true" fill="currentColor">
-      <rect x="2" y="0" width="2" height="1" />
-      <rect x="0" y="1" width="6" height="1" />
-      <rect x="1" y="2" width="1" height="5" />
-      <rect x="3" y="2" width="1" height="4" />
-      <rect x="4" y="2" width="1" height="5" />
-      <rect x="1" y="6" width="4" height="1" />
     </svg>
   )
 }

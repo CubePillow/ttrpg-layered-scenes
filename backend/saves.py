@@ -15,7 +15,7 @@ A save is a JSON object in layers, so later parts of the game add to it without 
         "acts": [{                                   # drawn acts; pictures are kept apart (pictures.py), by id
           "number", "from", "to",                    # the act's part of the story text
           "number", "prompt", "seed", "pictureId",   # the picked picture, as the model drew it
-          "layers": [{"name", "pictureId", "dx", "dy", "scale", "rotation", "flipped", "hidden", "edits", "removed"}, ...]  # split layers, back to front,
+          "layers": [{"name", "pictureId", "dx", "dy", "scale", "rotation", "flipped", "hidden", "edits", "removed", "cuts"}, ...]  # split layers, back to front,
         }, ...]                                      #   and how far each was moved, resized and turned (degrees) from where it was cut, and if mirrored
         "scenePrompt": null | {                      # the AI summary of the act (drawing page)
           "act",                                     #   the act it was made for
