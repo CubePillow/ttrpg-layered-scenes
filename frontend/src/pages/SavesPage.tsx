@@ -3,7 +3,7 @@ import HeroPortrait from '../components/party/HeroPortrait'
 import PixelScene from '../components/pixel-scene/PixelScene'
 import { Button, Panel, SectionTitle } from '../components/ui'
 import { artStyle } from '../data/artStyles'
-import { deleteSave, listSaves, type SaveSummary } from '../data/saves'
+import { deleteSave, listSaves, loadSave, type SaveSummary } from '../data/saves'
 import styles from './SavesPage.module.css'
 
 const savedWhen = (time: string) =>
@@ -29,8 +29,24 @@ export default function SavesPage() {
   const [saves, setSaves] = useState<SaveSummary[] | null>(null)
   const [failed, setFailed] = useState(false)
 
+  /** The step each story's act was left at ("Act 4 · Layers"), read from the story itself */
+  const [steps, setSteps] = useState<Record<string, string>>({})
+
   useEffect(() => {
-    listSaves().then(setSaves)
+    listSaves().then((all) => {
+      setSaves(all)
+      for (const s of all ?? []) {
+        if (s.phase !== 'playing') continue
+        loadSave(s.id)
+          .then((full) => {
+            const stage = full?.play?.stage
+            if (!stage) return
+            const label = `Act ${full.play?.act ?? 1} · ${stage[0].toUpperCase()}${stage.slice(1)}`
+            setSteps((now) => ({ ...now, [s.id]: label }))
+          })
+          .catch(() => undefined)
+      }
+    })
   }, [])
 
   /** The save whose Delete was pressed once; pressing "Sure?" then deletes it. */
@@ -64,7 +80,7 @@ export default function SavesPage() {
               <li key={save.id} className={styles.save}>
                 <a
                   className={styles.card}
-                  href={`${save.phase === 'setup' ? '/party' : '/story'}?save=${save.id}`}
+                  href={`${save.phase === 'setup' ? '/party' : '/play'}?save=${save.id}`}
                   aria-label={`Continue ${save.title || 'Untitled party'}`}
                 >
                   <span className={styles.main}>
@@ -73,7 +89,9 @@ export default function SavesPage() {
                       <span className={styles.time}>{savedWhen(save.saved_at)}</span>
                     </span>
                     <span className={styles.meta}>
-                      {[save.style && artStyle(save.style).name, save.progress].filter(Boolean).join(' · ')}
+                      {[save.style && artStyle(save.style).name, steps[save.id] ?? save.progress]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </span>
                   </span>
                   <span className={styles.heroes}>

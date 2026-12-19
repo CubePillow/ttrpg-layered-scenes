@@ -105,12 +105,18 @@ async def read_body(request: Request) -> dict:
         raise HTTPException(400, "the save is not valid JSON")
 
 
+STAGES = ("write", "draw", "split", "layers")
+
+
 def progress(data: dict) -> str:
     """A few words for the list page about how far the story got."""
     if data["phase"] == "ended":
         return "Finished"
     if data["phase"] == "playing":
         play = data.get("play") or {}
+        # The step the act was left at (Write, Draw, Split or Layers), where Load story opens it again
+        if play.get("act") and play.get("stage") in STAGES:
+            return f"Act {play['act']} · {play['stage'].capitalize()}"
         if play.get("act") and play.get("actState") in ACT_STATES:
             return f"Act {play['act']} · {play['actState'].capitalize()}"
         if play.get("scene"):  # Saved before acts

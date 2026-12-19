@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from pixelize import pixelize, trim, used_colors
 
 from games import router as games_router
+from cutout import router as cutout_router
 from pictures import router as pictures_router
 from saves import router as saves_router
 
@@ -46,6 +47,7 @@ app.add_middleware(
 app.include_router(games_router)
 app.include_router(saves_router)
 app.include_router(pictures_router)
+app.include_router(cutout_router)
 app.include_router(kaggle_router)
 app.include_router(model_router)
 app.include_router(prompt_router)

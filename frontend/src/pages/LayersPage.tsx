@@ -6,13 +6,12 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react'
 import PixelScene from '../components/pixel-scene/PixelScene'
 import {
   ArrowDownIcon,
   ArrowUpIcon,
-  CloseIcon,
-  DownloadIcon,
   EyeIcon,
   LassoIcon,
   MoveIcon,
@@ -25,7 +24,6 @@ import {
 import {
   ActSteps,
   Button,
-  Chip,
   Eyebrow,
   GuideHint,
   MusicToggle,
@@ -43,10 +41,45 @@ import { actStart, loadSave, storeSave, type ActSave, type Save } from '../data/
 import { settingsOf, withSettings, type Settings } from '../data/settings'
 import { editStory, splitStory, storyText, type StoryPiece } from '../data/story'
 import { exportLayersZip, exportScenePng, fileSafe, pictureSize } from '../data/exportScene'
+import { keptImage, rubAt, shownImage, startRubbing, type Rubbing } from '../data/eraser'
+import { forText, isMentioned, library, textWords, withProp, type Asset } from '../data/assets'
+import HeroLooks from '../components/heroes/HeroLooks'
 import { resizedBox, rotatedBy } from '../data/layerTransform'
 import { apply, frameBounds, frameChange, placeLike, type Frame, type Point } from '../data/affine'
 import { bakeSelection, previewSelection, selectionOutline, type Shape } from '../data/layerCut'
 import styles from './LayersPage.module.css'
+
+/**
+ * The tools on the rail at the left of the scene, like an image editor's: one is in use at a time, and the bar
+ * above the scene shows its options. Keys: V, E, R.
+ */
+type Tool = 'move' | 'rect' | 'lasso' | 'erase' | 'repaint'
+const TOOLS: { id: Tool; icon: ReactNode; label: string; key: string; tip: string }[] = [
+  { id: 'move', icon: <MoveIcon />, label: 'Move', key: 'v', tip: 'Move layers and the selected part' },
+  {
+    id: 'rect',
+    icon: <RectangleIcon />,
+    label: 'Rectangle',
+    key: 'm',
+    tip: 'Select a rectangle of the layer. Shift adds, Ctrl takes away',
+  },
+  {
+    id: 'lasso',
+    icon: <LassoIcon />,
+    label: 'Lasso',
+    key: 'l',
+    tip: 'Select a free shape of the layer. Shift adds, Ctrl takes away',
+  },
+  { id: 'erase', icon: '🧽', label: 'Eraser', key: 'e', tip: 'Rub out bits the cut-out left' },
+  { id: 'repaint', icon: '✎', label: 'Repaint', key: 'r', tip: 'Change a layer by describing it' },
+]
+
+/** Eraser sizes: the brush radius in screen pixels */
+const BRUSHES = [
+  { label: 'S', px: 5 },
+  { label: 'M', px: 12 },
+  { label: 'L', px: 24 },
+]
 
 const MAX_OBJECTS = 8
 /** The smallest a layer can be made, as a share of the picture's width */
@@ -81,6 +114,8 @@ type StageLayer = {
   hidden: boolean
   /** The repaint instructions this layer went through, oldest first; they also go into the act's prompt */
   edits?: string[]
+  /** The asset picture this layer shows (put in from the assets, or kept to them), to mark it in the assets panel */
+  asset?: string
   /**
    * On the background only, which is never deleted: the names of the layers deleted from this act.
    * Kept here so Undo and Redo bring them back with the layers.
@@ -128,6 +163,43 @@ async function trimLayer(src: string) {
 
 type Part = { name: string; image: string; id?: string }
 
+/** The pixels of each layer picture, read once, to tell a click on what a layer shows from one on its empty corners */
+const pixelsOf = new Map<string, ImageData | null>()
+function pixels(src: string): ImageData | null | undefined {
+  if (pixelsOf.has(src)) return pixelsOf.get(src)
+  pixelsOf.set(src, null)
+  const img = new Image()
+  img.onload = () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    const context = canvas.getContext('2d')
+    if (!context) return
+    context.drawImage(img, 0, 0)
+    pixelsOf.set(src, context.getImageData(0, 0, canvas.width, canvas.height))
+  }
+  img.src = src
+  return undefined
+}
+
+/** Whether a point (shares of the stage) falls on a shown pixel of the layer, after its turn and flip */
+function showsAt(l: StageLayer, px: number, py: number): boolean {
+  const cx = l.x + l.w / 2
+  const cy = l.y + l.h / 2
+  const turn = (-(l.rotation ?? 0) * Math.PI) / 180
+  const dx = px - cx
+  const dy = py - cy
+  let u = (dx * Math.cos(turn) - dy * Math.sin(turn)) / l.w + 0.5
+  const v = (dx * Math.sin(turn) + dy * Math.cos(turn)) / l.h + 0.5
+  if (u < 0 || u > 1 || v < 0 || v > 1) return false
+  if (l.flipped) u = 1 - u
+  const data = pixels(l.image)
+  if (!data) return true // Not read yet (or no canvas): the layer's box counts
+  const x = Math.min(data.width - 1, Math.floor(u * data.width))
+  const y = Math.min(data.height - 1, Math.floor(v * data.height))
+  return data.data[(y * data.width + x) * 4 + 3] > 24
+}
+
 /** The split layers made ready for the stage: cut to their content, and turned into pixel art if the story is. */
 async function stageLayers(parts: Part[], pixelStyle: boolean): Promise<StageLayer[]> {
   const layer = (part: Part, image: string, box: { x: number; y: number; w: number; h: number }): StageLayer => ({
@@ -162,12 +234,14 @@ const moved = (l: StageLayer) => ({
   edits: l.edits ?? [],
   removed: l.removed,
   cuts: l.cuts ?? [],
+  asset: l.asset,
 })
 
 /** A layer made ready again, put back where it was moved to, with its repaints */
 const placeAgain = (
   l: StageLayer,
-  m: Omit<ReturnType<typeof moved>, 'rotation' | 'flipped' | 'cuts'> & {
+  m: Omit<ReturnType<typeof moved>, 'rotation' | 'flipped' | 'cuts' | 'asset'> & {
+    asset?: string
     rotation?: number
     flipped?: boolean
     cuts?: string[]
@@ -184,6 +258,7 @@ const placeAgain = (
   edits: m.edits,
   removed: m.removed,
   cuts: m.cuts,
+  asset: m.asset,
 })
 
 /** A picture to put on the stage as a layer, and the layer it was made from, whose place, turn and flip it keeps */
@@ -270,6 +345,9 @@ const followShape = (s: Shape, change: Parameters<typeof apply>[0]): Shape => ({
  * The picked picture, split into a background and one layer per object.
  * Every object layer can then be dragged to move it and resized from its corner.
  */
+/** A layer's asset mark for "not for the assets": the folder does not offer it */
+const NOT_ASSET = '-'
+
 export default function LayersPage() {
   const id = saveId()
   const openAct = actParam()
@@ -293,6 +371,14 @@ export default function LayersPage() {
   ]
   const [layers, setLayers] = useState<StageLayer[]>([])
   const [selected, setSelected] = useState<number | null>(null)
+  /** Back at the Split step with the layers kept: they come back unless the picture is split again */
+  const [naming, setNaming] = useState(false)
+  /** The layers as they were when this page opened them (or when they were split): Reset goes back to these */
+  const entered = useRef<StageLayer[]>([])
+
+  /** A short message in the options bar, such as what was just kept */
+  const [notice, setNotice] = useState<string | null>(null)
+  const noticeTimer = useRef<number | undefined>(undefined)
   const [splitting, setSplitting] = useState(false)
   /** A short message in the toolbar, such as what was just deleted */
   /** Changing the selected layer by a text instruction */
@@ -303,7 +389,26 @@ export default function LayersPage() {
   /** Saving the scene or its layers as files */
   const [exporting, setExporting] = useState<'scene' | 'layers' | null>(null)
   const stage = useRef<HTMLDivElement>(null)
-  /** The drag going on: moving a layer, resizing it from its corner, or turning it by its round handle */
+  /** The grey work area round the canvas; the canvas is fitted into it, or zoomed */
+  const area = useRef<HTMLDivElement>(null)
+  const [areaSize, setAreaSize] = useState({ w: 600, h: 600 })
+  const [zoom, setZoom] = useState<'fit' | number>('fit')
+  /** The picture's size in pixels (pictures are square) */
+  const [natural, setNatural] = useState(1024)
+  useEffect(() => {
+    const el = area.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(([entry]) =>
+      setAreaSize({ w: entry.contentRect.width, h: entry.contentRect.height }),
+    )
+    watch.observe(el)
+    return () => watch.disconnect()
+  })
+  const fitSide = Math.max(120, Math.min(areaSize.w, areaSize.h) - 40)
+  const side = zoom === 'fit' ? fitSide : Math.round(natural * zoom)
+  const zoomBy = (factor: number) =>
+    setZoom(Math.min(4, Math.max(0.1, Math.round((side / natural) * factor * 100) / 100)))
+  /** The drag going on: moving a layer, or resizing it from its corner */
   const drag = useRef<{
     index: number
     mode: 'move' | 'resize' | 'rotate'
@@ -311,8 +416,11 @@ export default function LayersPage() {
     py: number
     box: StageLayer
   } | null>(null)
-  /** The tool: Move drags layers and the selected part; the other two draw a selection */
-  const [tool, setTool] = useState<'move' | 'rect' | 'lasso'>('move')
+  /** The eraser: on or off, its size, and the stroke being rubbed */
+  const [tool, setTool] = useState<Tool>('move')
+  const erasing = tool === 'erase'
+  const [brush, setBrush] = useState(BRUSHES[1].px)
+  const rubbing = useRef<{ index: number; r: Rubbing; frame: number } | null>(null)
   /** The selection on the stage (shares of the picture), and the layer it was made on */
   const [selection, setSelection] = useState<Selection>(NO_SELECTION)
   const shapes = selected !== null && selection.layer === selected ? selection.shapes : NO_SELECTION.shapes
@@ -359,6 +467,17 @@ export default function LayersPage() {
       // Open the act as it was kept, unless another picture has been picked since
       const kept = loaded.play?.acts?.find((a) => a.number === (openAct ?? loaded.play?.act ?? 1))
       const fresh = openAct ? null : loadPicked(id)
+      // Picked but not split yet, and not in this browser tab (Load story, or the steps): the save has it
+      const saved = loaded.play?.picked
+      if (!openAct && !fresh && saved && saved.act === (loaded.play?.act ?? 1) && (!kept || kept.seed !== saved.seed)) {
+        try {
+          const image = await pictureData(saved.pictureId)
+          setPicked({ image, prompt: saved.prompt, seed: saved.seed, pictureId: saved.pictureId, assets: saved.assets })
+          return
+        } catch (failure) {
+          setError((failure as Error).message)
+        }
+      }
       if (!kept || (fresh && fresh.seed !== kept.seed)) return
       try {
         const image = await pictureData(kept.pictureId)
@@ -371,6 +490,7 @@ export default function LayersPage() {
         })
         setPicked({ image, prompt: kept.prompt, seed: kept.seed, pictureId: kept.pictureId })
         setLayers(restored)
+        entered.current = restored
         setSaving('saved')
       } catch (failure) {
         setError((failure as Error).message)
@@ -379,6 +499,38 @@ export default function LayersPage() {
   }, [id, openAct])
 
   const pixelStyle = save?.setup.style === 'pixel'
+
+  /** Back to the Split step with the layers kept: the objects as they are now, ready to change */
+  const backToSplit = () => {
+    // The assets put in after the split are not split out of the picture
+    const reused = new Set((picked?.assets ?? []).flatMap((p) => library(save).find((a) => a.id === p.id)?.name ?? []))
+    setNamesText(
+      layers
+        .slice(1)
+        .map((l) => l.name)
+        .filter((name) => !reused.has(name))
+        .join(', '),
+    )
+    setNaming(true)
+  }
+
+  /** Opened at the Split step (from the steps, or Load story): once the layers are back, go to it */
+  const splitAsked = useRef(new URLSearchParams(window.location.search).get('step') === 'split')
+  useEffect(() => {
+    if (!splitAsked.current || layers.length === 0) return
+    splitAsked.current = false
+    backToSplit()
+  })
+
+  /** Which step the act is at, kept in the save for Load story */
+  const step: 'split' | 'layers' = layers.length === 0 || naming ? 'split' : 'layers'
+  useEffect(() => {
+    if (!id || !save?.play || arrangeOnly || !picked || save.play.stage === step) return
+    const next = { ...save, play: { ...save.play, stage: step } }
+    storeSave(id, next)
+      .then(() => setSave((now) => (now?.play ? { ...now, play: { ...now.play, stage: step } } : now)))
+      .catch(() => undefined)
+  }, [id, save, step, arrangeOnly, picked])
   const drawLink = id ? `/draw?save=${encodeURIComponent(id)}` : '/saves'
   const storyLink = id ? `/story?save=${encodeURIComponent(id)}` : '/saves'
 
@@ -445,8 +597,19 @@ export default function LayersPage() {
     setError(null)
     setSplitting(true)
     try {
-      const next = await stageLayers(await splitImage(picked.image, names), pixelStyle)
+      const cutOut = await stageLayers(await splitImage(picked.image, names), pixelStyle)
+      // The assets the act named and the drawing left out go in now, so the scene has them
+      const reused = (picked.assets ?? []).flatMap((p) => {
+        const found = library(save).find((a) => a.id === p.id)
+        return found
+          ? [{ ...found, pictureId: found.pictures.includes(p.pictureId) ? p.pictureId : found.pictureId }]
+          : []
+      })
+      const next = reused.length > 0 ? await withAssets(cutOut, reused) : cutOut
+      dropSteps()
+      setNaming(false)
       setLayers(next)
+      entered.current = next
       setSelected(next.length > 1 ? 1 : null)
       // Kept right away: a split takes the GPU a minute, and a page reload would otherwise lose it
       void keepAct(next)
@@ -514,14 +677,23 @@ export default function LayersPage() {
     void keepAct(version) // Kept at once, so a reload does not bring back an undone repaint
   }
 
-  /** Back to naming the objects: the layers and their steps are dropped */
-  const splitAgain = () => {
+  /** Everything since the page opened is undone in one step (Undo brings it back), and the act is kept so */
+  const reset = () => {
+    const back = entered.current
+    if (back.length === 0) return
+    commit(back)
+    setSelection(NO_SELECTION)
+    setSelected(null)
+    void keepAct(back)
+  }
+
+  /** A new split: the old layers and their steps are dropped */
+  const dropSteps = () => {
     history.current = []
     future.current = []
     setUndoCount(0)
     setRedoCount(0)
     setSelection(NO_SELECTION)
-    setLayers([])
   }
 
   const undo = () => {
@@ -574,6 +746,175 @@ export default function LayersPage() {
       setError((failure as Error).message)
     }
     setEditing(false)
+  }
+
+  /**
+   * Puts a hero's chosen look into the scene as a new layer: a third of the picture high, standing at the bottom,
+   * or where it was dropped. Like a repaint, every layer is made ready again so a pixel story keeps one palette.
+   */
+  const [adding, setAdding] = useState<string | null>(null)
+  /**
+   * The layers with assets put in front: a hero a third of the picture high, a prop the size it had where it was
+   * cut, at the point given, or else standing on the bottom, side by side.
+   */
+  const withAssets = async (base: StageLayer[], assets: Asset[], at?: { x: number; y: number }) => {
+    const parts = [
+      ...base.map((l) => ({ name: l.name, image: l.source, id: l.sourceId })),
+      ...(await Promise.all(assets.map(async (a) => ({ name: a.name, image: await pictureData(a.pictureId) })))),
+    ]
+    const fresh = await stageLayers(parts, pixelStyle)
+    return fresh.map((l, i) => {
+      if (i < base.length) return placeAgain(l, moved(base[i]))
+      const k = i - base.length
+      const scale = assets[k]?.kind === 'hero' ? 0.35 / l.h : 1
+      const w = l.w * scale
+      const h = l.h * scale
+      const x = at ? at.x - w / 2 : (k + 1) / (assets.length + 1) - w / 2
+      const y = at ? at.y - h / 2 : 0.97 - h
+      return { ...l, x, y, w, h, asset: assets[k]?.pictureId }
+    })
+  }
+
+  const addAsset = async (asset: Asset, at?: { x: number; y: number }) => {
+    if (adding) return
+    setAdding(asset.id)
+    setError(null)
+    try {
+      const next = await withAssets(layers, [asset], at)
+      commit(next)
+      setSelected(next.length - 1)
+      void keepAct(next)
+    } catch (failure) {
+      setError((failure as Error).message)
+    }
+    setAdding(null)
+  }
+
+  /** Names whose layer was deleted from the scene (and not put back): the assets panel no longer shows them as in the act */
+  const gone = (layers[0]?.removed ?? [])
+    .filter((name) => !layers.some((l) => l.name.toLowerCase() === name.toLowerCase()))
+    .map((name) => name.toLowerCase())
+
+  /** The text of the act shown here, where the assets it names are looked for */
+  const actText = (() => {
+    if (!save) return ''
+    const number = openAct ?? save.play?.act ?? 1
+    const act = save.play?.acts?.find((a) => a.number === number)
+    const text = storyText(save.play?.story ?? [])
+    return act ? text.slice(act.from, act.to) : text.slice(actStart(save.play, number))
+  })()
+
+  /**
+   * The heroes and items the act names but the scene lacks, as when the act was split before they were put in
+   * automatically: they were not drawn (the drawing left them out to use the assets), so they go in from the
+   * assets. Not one whose layer was deleted, and not one the prompt drew. Once each time the page opens an act.
+   */
+  const placedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!save || !picked || arrangeOnly || naming || splitting || layers.length === 0 || adding) return
+    const key = `${openAct ?? save.play?.act ?? 1}:${picked.seed}`
+    if (placedFor.current === key) return
+    placedFor.current = key
+    const have = new Set(layers.map((l) => l.name.toLowerCase()))
+    const deleted = new Set((layers[0].removed ?? []).map((n) => n.toLowerCase()))
+    // What the painter read, without the notes on deleted layers ("tree: removed")
+    const drew = textWords(picked.prompt.replace(/[^,.]*: removed/g, ''))
+    // The picture of a folder chosen on the drawing page, by the folder's name (its id changes if it was kept anew)
+    const all = library(save)
+    const chosen = new Map(
+      (picked.assets ?? []).flatMap((c) => {
+        const name = all.find((a) => a.id === c.id || a.pictures.includes(c.pictureId))?.name.toLowerCase()
+        return name ? [[name, c.pictureId] as const] : []
+      }),
+    )
+    // What the drawing has is what its prompt asked for: an asset drawn new is in the picture (and split out of
+    // it), so the kept one does not go in too; one left out of the prompt goes in from the assets
+    const missing = forText(all, actText)
+      .filter(({ mentioned }) => mentioned)
+      .map(({ asset }) => asset)
+      .filter((a) => !have.has(a.name.toLowerCase()) && !deleted.has(a.name.toLowerCase()))
+      .filter((a) => !isMentioned(a, drew))
+      .map((a) => {
+        const p = chosen.get(a.name.toLowerCase())
+        return p && a.pictures.includes(p) ? { ...a, pictureId: p } : a
+      })
+    if (missing.length === 0) return
+    void withAssets(layers, missing)
+      .then((next) => {
+        commit(next)
+        void keepAct(next)
+      })
+      .catch((failure: Error) => setError(failure.message))
+  })
+
+  /**
+   * A layer kept to the assets before layers remembered their asset picture is found again by its picture: the
+   * picture keeping makes (the layer cut to its content) is the one in the folder. Then the folder lights that
+   * picture, instead of showing the layer as one more, not kept.
+   */
+  const matched = useRef(new Set<string>())
+  useEffect(() => {
+    if (!save || layers.length === 0) return
+    const folders = library(save).filter((a) => a.kind === 'prop')
+    layers.forEach((l, index) => {
+      const folder = folders.find((f) => f.name.toLowerCase() === l.name.toLowerCase())
+      if (index === 0 || !folder || l.asset === NOT_ASSET || (l.asset && folder.pictures.includes(l.asset))) return
+      const key = `${l.source.length}:${l.source.slice(-64)}:${folder.pictures.join()}`
+      if (matched.current.has(key)) return
+      matched.current.add(key)
+      void (async () => {
+        const cut = await trimLayer(l.source)
+        if (!cut) return
+        for (const picture of folder.pictures) {
+          if ((await pictureData(picture)) !== cut.image) continue
+          setLayers((all) =>
+            all.map((x) =>
+              x.source === l.source && !(x.asset && folder.pictures.includes(x.asset)) ? { ...x, asset: picture } : x,
+            ),
+          )
+          return
+        }
+      })().catch(() => undefined)
+    })
+  })
+
+  /** Keeps the selected layer in the asset library, to put into later scenes */
+  const [keeping, setKeeping] = useState(false)
+  /** Whether the layer is already one of the pictures in the assets */
+  const isKept = (l: { asset?: string }) =>
+    !!save && !!l.asset && library(save).some((a) => a.pictures.includes(l.asset!))
+
+  const keepAsAsset = async (index: number) => {
+    const l = layers[index]
+    if (!id || !save || !l || index === 0 || keeping) return
+    if (isKept(l)) return // Already a picture in its folder: not added twice
+    setKeeping(true)
+    setError(null)
+    try {
+      const cut = await trimLayer(l.source)
+      if (!cut) throw new Error('This layer is empty.')
+      const pictureId = await storePicture(id, cut.image)
+      const next: Save = { ...save, play: withProp(save.play, l.name, pictureId, crypto.randomUUID()) }
+      await storeSave(id, next)
+      setSave(next)
+      // The layer now shows that asset picture
+      // Only this layer: another copy of the same picture stays apart, to keep or not
+      setLayers((all) => all.map((x, i) => (i === index ? { ...x, asset: pictureId } : x)))
+      setSaving('idle')
+      saveSoon()
+      const folder = library(next).find((x) => x.kind === 'prop' && x.name.toLowerCase() === l.name.toLowerCase())
+      const count = folder?.pictures.length ?? 1
+      setNotice(
+        count > 1
+          ? `Added to the ${folder!.name} folder in the assets: ${count} pictures to choose from.`
+          : `Kept ${l.name} in the assets: use it in any act.`,
+      )
+      window.clearTimeout(noticeTimer.current)
+      noticeTimer.current = window.setTimeout(() => setNotice(null), 4000)
+    } catch (failure) {
+      setError((failure as Error).message)
+    }
+    setKeeping(false)
   }
 
   /** Deletes an object layer; the background always stays */
@@ -740,7 +1081,7 @@ export default function LayersPage() {
    * with Ctrl (or Cmd) it is taken out of it; a plain click without a drag deselects.
    */
   const startSketch = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (tool === 'move' || working || arrangeOnly) return
+    if ((tool !== 'rect' && tool !== 'lasso') || working || arrangeOnly) return
     event.preventDefault()
     event.stopPropagation()
     if (selected === null) return // Select from a layer picked in the list
@@ -869,9 +1210,26 @@ export default function LayersPage() {
   }
 
   const startDrag = (event: ReactPointerEvent, index: number, mode: 'move' | 'resize' | 'rotate') => {
-    // A layer is picked in the list at the side only: the stage moves the picked layer and ignores a click on any
-    // other (that click just reaches the stage, which deselects). The background stays where it is.
-    if (index === 0 || working || index !== selected || shapes.length > 0) return
+    // A click on a layer picks it and can drag it at once, as in image editors. The background stays where it is
+    // (a click on it reaches the stage), and while a part is selected the selection has the pointer.
+    if (index === 0 || working || shapes.length > 0) return
+    if (index !== selected && mode === 'move') {
+      // The front-most layer that shows a pixel here, not just the one whose box is on top
+      const box = stage.current?.getBoundingClientRect()
+      const px = box ? (event.clientX - box.left) / box.width : 0
+      const py = box ? (event.clientY - box.top) / box.height : 0
+      let hit = -1
+      for (let i = layers.length - 1; i > 0 && hit < 0; i--)
+        if (!layers[i].hidden && showsAt(layers[i], px, py)) hit = i
+      if (hit < 0) return // Only the background here: the click reaches the stage
+      event.preventDefault()
+      event.stopPropagation()
+      stage.current?.setPointerCapture(event.pointerId)
+      setSelected(hit)
+      remember()
+      drag.current = { index: hit, mode, px: event.clientX, py: event.clientY, box: layers[hit] }
+      return
+    }
     event.preventDefault()
     event.stopPropagation()
     ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
@@ -906,6 +1264,93 @@ export default function LayersPage() {
     drag.current = null
   }
 
+  /** Picks a tool; Repaint goes straight to the box where the change is described */
+  const pickTool = (next: Tool) => {
+    setTool(next)
+    if (next === 'repaint') window.setTimeout(() => document.getElementById('repaint')?.focus(), 0)
+  }
+  const pickToolRef = useRef(pickTool)
+  useEffect(() => {
+    pickToolRef.current = pickTool
+  })
+  // V, E and R pick the tools, as in image editors, unless a text box has the keys
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      const target = event.target
+      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]')) return
+      if (event.key === 'Escape') {
+        setSelection(NO_SELECTION) // Esc drops the selection and changes nothing
+        return
+      }
+      const found = TOOLS.find((t) => t.key === event.key.toLowerCase())
+      if (!found) return
+      event.preventDefault()
+      pickToolRef.current(found.id)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  /** Point of a pointer event in the layer's box, 0 to 1 across, and the brush as a share of the box's width */
+  const pointIn = (event: ReactPointerEvent) => {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    return {
+      u: (event.clientX - box.left) / box.width,
+      v: (event.clientY - box.top) / box.height,
+      size: brush / box.width,
+    }
+  }
+
+  /** The stroke shows as it goes, at most once a frame */
+  const showRubbing = () => {
+    const now = rubbing.current
+    if (!now || now.frame) return
+    now.frame = requestAnimationFrame(() => {
+      now.frame = 0
+      const image = shownImage(now.r)
+      setLayers((all) => all.map((l, i) => (i === now.index ? { ...l, image } : l)))
+    })
+  }
+
+  const startRub = async (event: ReactPointerEvent, index: number) => {
+    event.preventDefault()
+    event.stopPropagation()
+    ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+    const point = pointIn(event)
+    const l = layers[index]
+    remember()
+    try {
+      const r = await startRubbing(l.image, l.source, l.start)
+      rubbing.current = { index, r, frame: 0 }
+      rubAt(r, point.u, point.v, point.size)
+      showRubbing()
+    } catch (failure) {
+      setError((failure as Error).message)
+    }
+  }
+
+  const moveRub = (event: ReactPointerEvent) => {
+    const now = rubbing.current
+    if (!now) return
+    const point = pointIn(event)
+    rubAt(now.r, point.u, point.v, point.size)
+    showRubbing()
+  }
+
+  /** The end of a stroke: both pictures change, the kept one is stored again, and Undo takes the stroke back */
+  const endRub = () => {
+    const now = rubbing.current
+    if (!now) return
+    rubbing.current = null
+    cancelAnimationFrame(now.frame)
+    const image = shownImage(now.r)
+    const source = keptImage(now.r)
+    setLayers((all) => all.map((l, i) => (i === now.index ? { ...l, image, source, sourceId: undefined } : l)))
+    setSaving('idle')
+    saveSoon()
+  }
+
   /** Delete or Backspace deletes the selected part; arrow keys nudge the selected layer, and Shift moves it further */
   const nudge = (event: KeyboardEvent) => {
     if ((event.key === 'Delete' || event.key === 'Backspace') && shapes.length > 0) {
@@ -930,13 +1375,618 @@ export default function LayersPage() {
 
   const percent = (n: number) => `${n * 100}%`
 
+  if (picked && layers.length > 0 && !naming) {
+    const act = openAct ?? save?.play?.act ?? 1
+    const zoomPercent = Math.round((side / natural) * 100)
+    return (
+      <div className={styles.app}>
+        <header className={styles.menubar}>
+          <strong className={styles.appTitle}>{save?.setup.title ?? 'Layers'}</strong>
+          <span className={styles.appAct}>
+            Act {roman(act)}
+            {openAct && openAct < (save?.play?.act ?? 1) ? ' · drawn earlier' : ''}
+          </span>
+          <ActSteps current={3} save={save} saveId={id} />
+          <span className={styles.menuRight}>
+            <button
+              type="button"
+              className={styles.tb}
+              onClick={() => keepAct()}
+              disabled={saving === 'saving' || saving === 'saved'}
+            >
+              {{ idle: 'Save', saving: 'Saving…', saved: 'Saved ✓', failed: 'Save again' }[saving]}
+            </button>
+            <MusicToggle className={styles.tb} />
+            <a className={styles.tb} href="/" title="Home">
+              Home
+            </a>
+          </span>
+        </header>
+        <div className={styles.optionsBar}>
+          <div className={styles.options}>
+            <span className={styles.toolName}>{TOOLS.find((t) => t.id === tool)?.label}</span>
+            {tool === 'erase' && (
+              <span className={styles.brushes} role="radiogroup" aria-label="Eraser size">
+                {BRUSHES.map((b) => (
+                  <button
+                    key={b.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={brush === b.px}
+                    className={styles.brush}
+                    onClick={() => setBrush(b.px)}
+                  >
+                    <span style={{ width: b.px, height: b.px }} aria-hidden="true" />
+                    {b.label}
+                  </button>
+                ))}
+              </span>
+            )}
+            <span className={notice ? styles.notice : styles.hint} role="status">
+              {notice ??
+                (arrangeOnly
+                  ? 'This act is drawn: its layers can be moved, resized, reordered and hidden'
+                  : tool === 'erase'
+                    ? selected === null || selected === 0
+                      ? 'Select a layer to erase from'
+                      : `Rub over ${layers[selected]?.name} · Undo takes a stroke back`
+                    : shapes.length > 0
+                      ? 'New layer cuts it out · Delete part rubs it away · Move drags it · click empty space to let go'
+                      : tool === 'rect' || tool === 'lasso'
+                        ? selected === null || selected === 0
+                          ? 'Select a layer, then draw round a part of it'
+                          : `Draw round a part of ${layers[selected]?.name} · Shift adds · Ctrl takes away`
+                        : tool === 'repaint'
+                          ? selected === null
+                            ? 'Select a layer to repaint'
+                            : 'Describe the change under Selected layer'
+                          : 'Drag to move · corner resizes · round handle turns · ⇋ flips · arrows nudge')}
+            </span>
+            {shapes.length > 0 && !arrangeOnly && (
+              <>
+                <button
+                  type="button"
+                  className={styles.tb}
+                  onClick={() => void cutSelection('split')}
+                  disabled={working || editing}
+                  title="Make the selected part a layer of its own, above this one"
+                  aria-label="Cut to new layer"
+                >
+                  <ScissorsIcon /> New layer
+                </button>
+                <button
+                  type="button"
+                  className={styles.tb}
+                  onClick={() => void cutSelection('delete')}
+                  disabled={working || editing}
+                  title="Delete the selected part from this layer (Delete or Backspace). Undo brings it back"
+                >
+                  <TrashIcon /> Delete part
+                </button>
+              </>
+            )}
+            {working && <span className={styles.hint}>Working…</span>}
+          </div>
+          <div className={styles.actions}>
+            <button type="button" className={styles.tb} onClick={undo} disabled={undoCount === 0} title="Undo (Ctrl+Z)">
+              <UndoIcon /> Undo
+            </button>
+            <button type="button" className={styles.tb} onClick={redo} disabled={redoCount === 0} title="Redo (Ctrl+Y)">
+              <RedoIcon /> Redo
+            </button>
+            <button
+              type="button"
+              className={styles.tb}
+              onClick={reset}
+              title="Back to how the layers were when this page opened: deleted layers come back, added ones go. Undo takes it back"
+            >
+              Reset
+            </button>
+            <button
+              type="button"
+              className={styles.tb}
+              onClick={() => void exportAs('scene')}
+              disabled={exporting !== null}
+              title="Save the scene as it looks now, as one PNG"
+            >
+              {exporting === 'scene' ? 'Saving…' : '⤓ PNG'}
+            </button>
+            <button
+              type="button"
+              className={styles.tb}
+              onClick={() => void exportAs('layers')}
+              disabled={exporting !== null}
+              title="Save every shown layer as its own PNG, in one ZIP"
+            >
+              {exporting === 'layers' ? 'Saving…' : '⤓ Layers'}
+            </button>
+          </div>
+        </div>
+        <div className={`${styles.work} ${arrangeOnly ? styles.noRail : ''}`}>
+          {!arrangeOnly && (
+            <nav className={styles.rail} aria-label="Tools">
+              {TOOLS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className={styles.railTool}
+                  aria-pressed={tool === t.id}
+                  aria-label={t.id === 'repaint' ? 'Repaint tool' : t.label} // Not the same name as the Repaint button
+                  title={`${t.label} (${t.key.toUpperCase()}) · ${t.tip}`}
+                  onClick={() => pickTool(t.id)}
+                >
+                  <span aria-hidden="true">{t.icon}</span>
+                  <span className={styles.railLabel}>{t.label}</span>
+                </button>
+              ))}
+            </nav>
+          )}
+          <div
+            ref={area}
+            className={styles.canvasArea}
+            // A click on the empty grey round the canvas lets go of the selection, as in image editors
+            onPointerDown={(event) => event.target === event.currentTarget && setSelection(NO_SELECTION)}
+            onWheel={(event) => {
+              if (!event.ctrlKey && !event.altKey) return
+              event.preventDefault()
+              zoomBy(event.deltaY < 0 ? 1.25 : 0.8)
+            }}
+          >
+            <div
+              ref={stage}
+              className={`${styles.stage} ${erasing ? styles.erasing : ''}`}
+              style={{ width: side, height: side }}
+              tabIndex={0}
+              aria-label="The scene"
+              // A layer picked by a click is dragged from here (the stage holds the pointer for it)
+              onPointerMove={moveDrag}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+              onPointerDown={() => setSelection(NO_SELECTION)} // Clicking the picture never picks or drops a layer
+              onKeyDown={nudge}
+              onDragOver={(event) => {
+                if (event.dataTransfer.types.includes('text/asset-id')) event.preventDefault()
+              }}
+              onDrop={(event) => {
+                const found = library(save).find((a) => a.id === event.dataTransfer.getData('text/asset-id'))
+                const box = stage.current?.getBoundingClientRect()
+                if (!found || !box) return
+                event.preventDefault()
+                // A picture dragged out of a folder, or the one the folder uses
+                const picture = event.dataTransfer.getData('text/asset-picture')
+                const asset = picture && found.pictures.includes(picture) ? { ...found, pictureId: picture } : found
+                void addAsset(asset, {
+                  x: (event.clientX - box.left) / box.width,
+                  y: (event.clientY - box.top) / box.height,
+                })
+              }}
+            >
+              {layers.map((l, i) =>
+                l.hidden ? null : (
+                  <Fragment key={l.name + i}>
+                    <div
+                      className={`${styles.layer} ${i === 0 ? styles.background : ''} ${selected === i && shapes.length === 0 ? styles.selected : ''}`}
+                      style={{
+                        left: percent(l.x),
+                        top: percent(l.y),
+                        width: percent(l.w),
+                        height: percent(l.h),
+                        transform: l.rotation ? `rotate(${l.rotation}deg)` : undefined,
+                      }}
+                      onPointerDown={(e) =>
+                        !erasing
+                          ? startDrag(e, i, 'move')
+                          : selected === i
+                            ? void startRub(e, i)
+                            : (e.stopPropagation(), setSelected(i))
+                      }
+                      onPointerMove={(e) => (rubbing.current ? moveRub(e) : moveDrag(e))}
+                      onPointerUp={() => (rubbing.current ? endRub() : endDrag())}
+                      onPointerCancel={() => (rubbing.current ? endRub() : endDrag())}
+                    >
+                      <img
+                        src={selected === i && lifted && part ? part.rest : l.image}
+                        alt={l.name}
+                        draggable={false}
+                        className={pixelStyle ? styles.pixel : undefined}
+                        style={l.flipped ? { transform: 'scaleX(-1)' } : undefined}
+                        onLoad={i === 0 ? (e) => setNatural(e.currentTarget.naturalWidth || 1024) : undefined}
+                      />
+                      {selected === i && i > 0 && !erasing && shapes.length === 0 && (
+                        <span
+                          className={styles.turn}
+                          aria-hidden="true"
+                          onPointerDown={(e) => startDrag(e, i, 'rotate')}
+                          onPointerMove={moveDrag}
+                          onPointerUp={endDrag}
+                          onPointerCancel={endDrag}
+                        />
+                      )}
+                      {selected === i && i > 0 && !erasing && shapes.length === 0 && (
+                        // A plain click: its pointer-down must not start a move or deselect the layer
+                        <button
+                          type="button"
+                          className={styles.flip}
+                          aria-label={`Flip ${l.name}`}
+                          title="Flip left to right"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={() => change(i, { flipped: !l.flipped })}
+                        >
+                          <FlipIcon />
+                        </button>
+                      )}
+                      {selected === i && !erasing && shapes.length === 0 && (
+                        <span
+                          className={styles.handle}
+                          aria-hidden="true"
+                          onPointerDown={(e) => startDrag(e, i, 'resize')}
+                          onPointerMove={moveDrag}
+                          onPointerUp={endDrag}
+                          onPointerCancel={endDrag}
+                        />
+                      )}
+                    </div>
+                    {selected === i && lifted && part && (
+                      // The selected part while it is dragged, drawn as a layer is, in front of the layer it comes from
+                      <div className={`${styles.layer} ${styles.lifted}`} style={frameStyle(lifted)} aria-hidden="true">
+                        <img
+                          src={part.part}
+                          alt=""
+                          draggable={false}
+                          className={pixelStyle ? styles.pixel : undefined}
+                          style={lifted.flipped ? { transform: 'scaleX(-1)' } : undefined}
+                        />
+                      </div>
+                    )}
+                  </Fragment>
+                ),
+              )}
+              {tool === 'move' && !arrangeOnly && part && (
+                <div
+                  className={styles.partFrame}
+                  style={frameStyle(lifted ?? part.frame)}
+                  role="group"
+                  aria-label="The selected part: drag to move it, drag the corner to resize it, drag the round handle to rotate it"
+                  onPointerDown={(e) => startPart(e, 'move')}
+                  onPointerMove={movePart}
+                  onPointerUp={endPart}
+                  onPointerCancel={endPart}
+                >
+                  <span
+                    className={styles.turn}
+                    aria-hidden="true"
+                    onPointerDown={(e) => startPart(e, 'rotate')}
+                    onPointerMove={movePart}
+                    onPointerUp={endPart}
+                    onPointerCancel={endPart}
+                  />
+                  <button
+                    type="button"
+                    className={styles.flip}
+                    aria-label="Flip the selected part"
+                    title="Flip left to right"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={flipPart}
+                  >
+                    <FlipIcon />
+                  </button>
+                  <span
+                    className={styles.handle}
+                    aria-hidden="true"
+                    onPointerDown={(e) => startPart(e, 'resize')}
+                    onPointerMove={movePart}
+                    onPointerUp={endPart}
+                    onPointerCancel={endPart}
+                  />
+                </div>
+              )}
+              <svg
+                className={styles.outline}
+                viewBox="0 0 1 1"
+                preserveAspectRatio="none"
+                style={{
+                  pointerEvents: (tool === 'rect' || tool === 'lasso') && !arrangeOnly ? 'auto' : 'none',
+                  cursor: 'crosshair',
+                }}
+                aria-hidden="true"
+                data-testid="selection"
+                onPointerDown={startSketch}
+                onPointerMove={moveSketch}
+                onPointerUp={endSketch}
+                onPointerCancel={endSketch}
+              >
+                {outline.length > 0 &&
+                  (() => {
+                    // The outline goes with the part while it is dragged
+                    const change = lifted && part && !draft ? frameChange(part.frame, lifted) : null
+                    const d = outline
+                      .map(
+                        (ring) =>
+                          'M' +
+                          ring
+                            .map((point) => {
+                              const p = change ? apply(change, point) : point
+                              return `${p.x} ${p.y}`
+                            })
+                            .join('L') +
+                          'Z',
+                      )
+                      .join('')
+                    return (
+                      <>
+                        <path
+                          d={d}
+                          fillRule="evenodd"
+                          className={styles.outlineLight}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <path
+                          d={d}
+                          fillRule="evenodd"
+                          className={styles.outlineDark}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </>
+                    )
+                  })()}
+              </svg>
+            </div>
+          </div>
+          <div className={styles.side}>
+            <details className={styles.pane} open>
+              <summary className={styles.panelHead}>Layers</summary>
+              <ol className={styles.list}>
+                {/* Like an editor: the front layer on top, the background at the bottom */}
+                {layers
+                  .map((l, i) => [l, i] as const)
+                  .reverse()
+                  .map(([l, i]) => (
+                    <li key={l.name + i} className={selected === i ? styles.current : undefined}>
+                      {renaming?.index === i ? (
+                        <span className={styles.layerName}>
+                          <img src={l.image} alt="" className={pixelStyle ? styles.pixel : undefined} />
+                          <input
+                            className={styles.nameInput}
+                            aria-label={`Rename ${l.name}`}
+                            value={renaming.text}
+                            maxLength={40}
+                            autoFocus
+                            onFocus={(e) => e.target.select()}
+                            onChange={(e) => setRenaming({ index: i, text: e.target.value })}
+                            onBlur={finishRename}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') finishRename()
+                              if (e.key === 'Escape') {
+                                renameCancelled.current = true
+                                finishRename()
+                              }
+                            }}
+                          />
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className={styles.layerName}
+                          title={arrangeOnly ? undefined : 'Double-click to rename'}
+                          onClick={() => setSelected(i)}
+                          onDoubleClick={() => !arrangeOnly && setRenaming({ index: i, text: l.name })}
+                        >
+                          <img src={l.image} alt="" className={pixelStyle ? styles.pixel : undefined} />
+                          {l.name}
+                        </button>
+                      )}
+                      <span className={styles.tools}>
+                        {i > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              className={styles.eye}
+                              aria-label={`Move ${l.name} to the front`}
+                              title="Further to the front"
+                              disabled={i === layers.length - 1}
+                              onClick={() => reorder(i, 1)}
+                            >
+                              <ArrowUpIcon />
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.eye}
+                              aria-label={`Move ${l.name} to the back`}
+                              title="Further to the back"
+                              disabled={i === 1}
+                              onClick={() => reorder(i, -1)}
+                            >
+                              <ArrowDownIcon />
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          className={styles.eye}
+                          aria-pressed={!l.hidden}
+                          aria-label={l.hidden ? `Show ${l.name}` : `Hide ${l.name}`}
+                          title={l.hidden ? 'Show' : 'Hide'}
+                          onClick={() => change(i, { hidden: !l.hidden })}
+                        >
+                          <EyeIcon open={!l.hidden} />
+                        </button>
+                        {i > 0 && !arrangeOnly && (
+                          <button
+                            type="button"
+                            className={`${styles.eye} ${styles.bin}`}
+                            aria-label={`Delete ${l.name}`}
+                            title="Delete this layer"
+                            onClick={() => remove(i)}
+                          >
+                            <TrashIcon />
+                          </button>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+              </ol>
+            </details>
+            {!arrangeOnly && (
+              <details className={styles.pane} open>
+                <summary className={styles.panelHead}>
+                  Selected layer{' '}
+                  <span className={styles.panelNote}>
+                    {selected !== null && layers[selected] ? layers[selected].name : 'no layer selected'}
+                  </span>
+                </summary>
+                {selected === null || !layers[selected] ? (
+                  <p className={styles.assetHint}>Click a layer in the scene or in Layers.</p>
+                ) : (
+                  <form
+                    className={styles.editBox}
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      repaint()
+                    }}
+                  >
+                    <label htmlFor="repaint" className={styles.editTitle}>
+                      ✎ Repaint the {layers[selected].name}
+                    </label>
+                    <span className={styles.hint}>Describe the change</span>
+                    <textarea
+                      id="repaint"
+                      className={styles.editText}
+                      rows={4}
+                      placeholder="e.g. autumn leaves, orange and red"
+                      value={editText}
+                      maxLength={300}
+                      disabled={editing}
+                      onChange={(e) => setEditText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault()
+                          repaint()
+                        }
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className={`${styles.tb} ${styles.go}`}
+                      disabled={!editText.trim() || editing}
+                    >
+                      {editing ? 'Repainting… (~30 s)' : 'Repaint'}
+                    </button>
+                    {editNote && <span className={styles.hint}>{editNote}</span>}
+                  </form>
+                )}
+                {!arrangeOnly && selected !== null && selected > 0 && layers[selected] && (
+                  <button
+                    type="button"
+                    className={styles.tb}
+                    onClick={() => void keepAsAsset(selected)}
+                    disabled={keeping || isKept(layers[selected])}
+                    title={
+                      isKept(layers[selected])
+                        ? 'Already in the assets'
+                        : 'Keep this layer, to drag it into later scenes'
+                    }
+                  >
+                    {keeping ? 'Keeping…' : isKept(layers[selected]) ? '★ Kept' : '★ Keep'}
+                  </button>
+                )}
+              </details>
+            )}
+          </div>
+        </div>
+        <footer className={styles.statusBar}>
+          <span className={styles.zoom} role="group" aria-label="Zoom">
+            <button type="button" className={styles.tb} title="Zoom out (Ctrl+wheel)" onClick={() => zoomBy(0.8)}>
+              −
+            </button>
+            <span className={styles.zoomValue}>{zoomPercent}%</span>
+            <button type="button" className={styles.tb} title="Zoom in (Ctrl+wheel)" onClick={() => zoomBy(1.25)}>
+              +
+            </button>
+            <button
+              type="button"
+              className={styles.tb}
+              aria-pressed={zoom === 'fit'}
+              title="Fit the canvas in the window"
+              onClick={() => setZoom('fit')}
+            >
+              Fit
+            </button>
+            <button
+              type="button"
+              className={styles.tb}
+              aria-pressed={zoom !== 'fit' && zoomPercent === 100}
+              title="Actual size"
+              onClick={() => setZoom(1)}
+            >
+              100%
+            </button>
+          </span>
+          <span className={styles.statusText}>
+            {natural} × {natural} px
+            {selected !== null && layers[selected] ? ` · ${layers[selected].name}` : ''}
+          </span>
+          {error && (
+            <span className={styles.statusError} role="alert">
+              {error}
+            </span>
+          )}
+          <span className={styles.statusRight}>
+            {openAct && openAct < (save?.play?.act ?? 1) ? (
+              <>
+                <a className={styles.tb} href={storyLink}>
+                  Back
+                </a>
+                <a className={styles.tb} href={storyLink}>
+                  Back to the story →
+                </a>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={styles.tb}
+                  onClick={backToSplit}
+                  title="Back to Split: change the objects, or come back to these layers"
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.tb} ${styles.go}`}
+                  onClick={nextAct}
+                  disabled={saving === 'saving'}
+                >
+                  {saving === 'saving' ? 'Saving…' : `Write act ${(save?.play?.act ?? 1) + 1} →`}
+                </button>
+              </>
+            )}
+          </span>
+        </footer>
+        {saveId() && save && (
+          <HeroLooks
+            saveId={saveId()!}
+            save={save}
+            onChange={setSave}
+            actText={!arrangeOnly ? actText : undefined}
+            gone={gone}
+            inScene={layers.slice(1).map((l) => l.name.toLowerCase())}
+            scenePictures={layers.flatMap((l) => (l.hidden || !l.asset ? [] : [l.asset]))}
+            useHint={!arrangeOnly ? 'Drag into the scene, or click to add it.' : undefined}
+            onUse={!arrangeOnly ? (asset) => void addAsset(asset) : undefined}
+            adding={adding}
+          />
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className={styles.page}>
       <PixelScene highlight={null} className={styles.scene} />
       <div className={styles.shade} />
       <main className={styles.content}>
         <div className={styles.topBar}>
-          <ActSteps current={2} />
+          <ActSteps current={2} save={save} saveId={id} />
           <div className={styles.topActions}>
             <Button href="/">Home</Button>
             <MusicToggle />
@@ -958,11 +2008,11 @@ export default function LayersPage() {
               <SectionTitle className={styles.title}>{save?.setup.title ?? 'Layers'}</SectionTitle>
             </div>
           </header>
-          {picked && !arrangeOnly && (
+          {picked && !arrangeOnly && (layers.length === 0 || naming) && (
             <GuideHint>
               {splitting
                 ? GUIDANCE.layers.splitting
-                : layers.length === 0
+                : layers.length === 0 || naming
                   ? GUIDANCE.layers.name
                   : GUIDANCE.layers.arrange}
             </GuideHint>
@@ -975,7 +2025,7 @@ export default function LayersPage() {
                 Draw the scene
               </Button>
             </>
-          ) : layers.length === 0 ? (
+          ) : layers.length === 0 || naming ? (
             <>
               <div className={styles.editor}>
                 <div className={styles.picture}>
@@ -1006,433 +2056,34 @@ export default function LayersPage() {
               </div>
               <footer className={styles.footer}>
                 <Button href={drawLink}>Back</Button>
-                <Button
-                  variant="primary"
-                  disabled={names.length === 0 || names.length > MAX_OBJECTS || splitting}
-                  onClick={split}
-                >
-                  {splitting ? 'Splitting…' : 'Split'}
-                </Button>
-              </footer>
-            </>
-          ) : (
-            <>
-              <div className={styles.toolbar}>
-                <div className={styles.tools}>
-                  <Button onClick={undo} disabled={undoCount === 0} title="Undo (Ctrl+Z)">
-                    <UndoIcon />
-                  </Button>
-                  <Button onClick={redo} disabled={redoCount === 0} title="Redo (Ctrl+Y)">
-                    <RedoIcon />
-                  </Button>
-                  {!arrangeOnly && (
+                {naming && layers.length > 0 ? (
+                  // Back here with layers: the two ways on, side by side, said in a line
+                  <span className={styles.choice}>
+                    <span className={styles.hint}>Split again, or keep the current split?</span>
+                    <Button onClick={() => setNaming(false)} disabled={splitting} title="Back to the layers as they are, with your edits">
+                      Keep current split
+                    </Button>
                     <Button
-                      onClick={splitAgain}
-                      title="Drop these layers and split the picture again, with new object names"
+                      variant="primary"
+                      disabled={names.length === 0 || names.length > MAX_OBJECTS || splitting}
+                      onClick={split}
+                      title="New layers from these names; your edits go"
                     >
-                      Split again
+                      {splitting ? 'Splitting…' : 'Split again'}
                     </Button>
-                  )}
-                  <Button
-                    onClick={() => void exportAs('scene')}
-                    disabled={exporting !== null}
-                    title="Save the scene as it looks now, as one PNG"
-                    aria-label="Export PNG"
-                  >
-                    {exporting === 'scene' ? (
-                      'Saving…'
-                    ) : (
-                      <>
-                        <DownloadIcon /> (PNG)
-                      </>
-                    )}
-                  </Button>
-                  <Button
-                    onClick={() => void exportAs('layers')}
-                    disabled={exporting !== null}
-                    title="Save every shown layer as its own PNG, in one ZIP"
-                    aria-label="Export layers"
-                  >
-                    {exporting === 'layers' ? (
-                      'Saving…'
-                    ) : (
-                      <>
-                        <DownloadIcon /> (ZIP)
-                      </>
-                    )}
-                  </Button>
-                </div>
-              </div>
-              {!arrangeOnly && (
-                <div className={styles.toolRow} role="toolbar" aria-label="Selection tools">
-                  <Chip
-                    selected={tool === 'move'}
-                    onClick={() => setTool('move')}
-                    title="Move layers and the selected part"
-                    aria-label="Move"
-                  >
-                    <MoveIcon />
-                  </Chip>
-                  <Chip
-                    selected={tool === 'rect'}
-                    onClick={() => setTool('rect')}
-                    title="Select a rectangle of the layer. Shift adds to the selection, Ctrl takes away from it"
-                    aria-label="Rectangle"
-                  >
-                    <RectangleIcon />
-                  </Chip>
-                  <Chip
-                    selected={tool === 'lasso'}
-                    onClick={() => setTool('lasso')}
-                    title="Select a free shape of the layer. Shift adds to the selection, Ctrl takes away from it"
-                    aria-label="Lasso"
-                  >
-                    <LassoIcon />
-                  </Chip>
-                  {shapes.length > 0 && (
-                    <>
-                      <Chip
-                        onClick={() => void cutSelection('split')}
-                        disabled={working || editing}
-                        title="Make the selected part a layer of its own, above this one"
-                        aria-label="Cut to new layer"
-                        aria-pressed={undefined} // An action, not a switch
-                        className={styles.cutButton}
-                      >
-                        <ScissorsIcon />
-                        New layer
-                      </Chip>
-                      <Chip
-                        onClick={() => void cutSelection('delete')}
-                        disabled={working || editing}
-                        title="Delete the selected part from this layer (Delete or Backspace)"
-                        aria-label="Delete"
-                        aria-pressed={undefined}
-                      >
-                        <CloseIcon />
-                      </Chip>
-                    </>
-                  )}
-                  {working && <span className={styles.hint}>Working…</span>}
-                </div>
-              )}
-              <div className={styles.editor}>
-                <div
-                  ref={stage}
-                  className={styles.stage}
-                  tabIndex={0}
-                  aria-label="The scene"
-                  onPointerDown={() => setSelection(NO_SELECTION)} // Clicking the picture never picks or drops a layer
-                  onKeyDown={nudge}
-                >
-                  {layers.map((l, i) =>
-                    l.hidden ? null : (
-                      <Fragment key={l.name + i}>
-                        <div
-                          className={`${styles.layer} ${i === 0 ? styles.background : ''} ${selected === i && shapes.length === 0 ? styles.selected : ''}`}
-                          style={{
-                            left: percent(l.x),
-                            top: percent(l.y),
-                            width: percent(l.w),
-                            height: percent(l.h),
-                            transform: l.rotation ? `rotate(${l.rotation}deg)` : undefined,
-                          }}
-                          onPointerDown={(e) => startDrag(e, i, 'move')}
-                          onPointerMove={moveDrag}
-                          onPointerUp={endDrag}
-                          onPointerCancel={endDrag}
-                        >
-                          <img
-                            src={selected === i && lifted && part ? part.rest : l.image}
-                            alt={l.name}
-                            draggable={false}
-                            className={pixelStyle ? styles.pixel : undefined}
-                            style={l.flipped ? { transform: 'scaleX(-1)' } : undefined}
-                          />
-                          {selected === i && i > 0 && shapes.length === 0 && (
-                            <span
-                              className={styles.turn}
-                              aria-hidden="true"
-                              onPointerDown={(e) => startDrag(e, i, 'rotate')}
-                              onPointerMove={moveDrag}
-                              onPointerUp={endDrag}
-                              onPointerCancel={endDrag}
-                            />
-                          )}
-                          {selected === i && i > 0 && shapes.length === 0 && (
-                            // A plain click: its pointer-down must not start a move or deselect the layer
-                            <button
-                              type="button"
-                              className={styles.flip}
-                              aria-label={`Flip ${l.name}`}
-                              title="Flip left to right"
-                              onPointerDown={(e) => e.stopPropagation()}
-                              onClick={() => change(i, { flipped: !l.flipped })}
-                            >
-                              <FlipIcon />
-                            </button>
-                          )}
-                          {selected === i && shapes.length === 0 && (
-                            <span
-                              className={styles.handle}
-                              aria-hidden="true"
-                              onPointerDown={(e) => startDrag(e, i, 'resize')}
-                              onPointerMove={moveDrag}
-                              onPointerUp={endDrag}
-                              onPointerCancel={endDrag}
-                            />
-                          )}
-                        </div>
-                        {selected === i && lifted && part && (
-                          // The selected part while it is dragged, drawn as a layer is, in front of the layer it comes from
-                          <div
-                            className={`${styles.layer} ${styles.lifted}`}
-                            style={frameStyle(lifted)}
-                            aria-hidden="true"
-                          >
-                            <img
-                              src={part.part}
-                              alt=""
-                              draggable={false}
-                              className={pixelStyle ? styles.pixel : undefined}
-                              style={lifted.flipped ? { transform: 'scaleX(-1)' } : undefined}
-                            />
-                          </div>
-                        )}
-                      </Fragment>
-                    ),
-                  )}
-                  {tool === 'move' && !arrangeOnly && part && (
-                    <div
-                      className={styles.partFrame}
-                      style={frameStyle(lifted ?? part.frame)}
-                      role="group"
-                      aria-label="The selected part: drag to move it, drag the corner to resize it, drag the round handle to rotate it"
-                      onPointerDown={(e) => startPart(e, 'move')}
-                      onPointerMove={movePart}
-                      onPointerUp={endPart}
-                      onPointerCancel={endPart}
-                    >
-                      <span
-                        className={styles.turn}
-                        aria-hidden="true"
-                        onPointerDown={(e) => startPart(e, 'rotate')}
-                        onPointerMove={movePart}
-                        onPointerUp={endPart}
-                        onPointerCancel={endPart}
-                      />
-                      <button
-                        type="button"
-                        className={styles.flip}
-                        aria-label="Flip the selected part"
-                        title="Flip left to right"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={flipPart}
-                      >
-                        <FlipIcon />
-                      </button>
-                      <span
-                        className={styles.handle}
-                        aria-hidden="true"
-                        onPointerDown={(e) => startPart(e, 'resize')}
-                        onPointerMove={movePart}
-                        onPointerUp={endPart}
-                        onPointerCancel={endPart}
-                      />
-                    </div>
-                  )}
-                  <svg
-                    className={styles.outline}
-                    viewBox="0 0 1 1"
-                    preserveAspectRatio="none"
-                    style={{ pointerEvents: tool === 'move' || arrangeOnly ? 'none' : 'auto', cursor: 'crosshair' }}
-                    aria-hidden="true"
-                    data-testid="selection"
-                    onPointerDown={startSketch}
-                    onPointerMove={moveSketch}
-                    onPointerUp={endSketch}
-                    onPointerCancel={endSketch}
-                  >
-                    {outline.length > 0 &&
-                      (() => {
-                        // The outline goes with the part while it is dragged
-                        const change = lifted && part && !draft ? frameChange(part.frame, lifted) : null
-                        const d = outline
-                          .map(
-                            (ring) =>
-                              'M' +
-                              ring
-                                .map((point) => {
-                                  const p = change ? apply(change, point) : point
-                                  return `${p.x} ${p.y}`
-                                })
-                                .join('L') +
-                              'Z',
-                          )
-                          .join('')
-                        return (
-                          <>
-                            <path
-                              d={d}
-                              fillRule="evenodd"
-                              className={styles.outlineLight}
-                              vectorEffect="non-scaling-stroke"
-                            />
-                            <path
-                              d={d}
-                              fillRule="evenodd"
-                              className={styles.outlineDark}
-                              vectorEffect="non-scaling-stroke"
-                            />
-                          </>
-                        )
-                      })()}
-                  </svg>
-                </div>
-
-                <div className={styles.side}>
-                  <span className={styles.sideTitle}>Layers</span>
-                  <ol className={styles.list}>
-                    {layers.map((l, i) => (
-                      <li key={l.name + i} className={selected === i ? styles.current : undefined}>
-                        {renaming?.index === i ? (
-                          <span className={styles.layerName}>
-                            <img src={l.image} alt="" className={pixelStyle ? styles.pixel : undefined} />
-                            <input
-                              className={styles.nameInput}
-                              aria-label={`Rename ${l.name}`}
-                              value={renaming.text}
-                              maxLength={40}
-                              autoFocus
-                              onFocus={(e) => e.target.select()}
-                              onChange={(e) => setRenaming({ index: i, text: e.target.value })}
-                              onBlur={finishRename}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') finishRename()
-                                if (e.key === 'Escape') {
-                                  renameCancelled.current = true
-                                  finishRename()
-                                }
-                              }}
-                            />
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            className={styles.layerName}
-                            title={arrangeOnly ? undefined : 'Double-click to rename'}
-                            onClick={() => setSelected(i)}
-                            onDoubleClick={() => !arrangeOnly && setRenaming({ index: i, text: l.name })}
-                          >
-                            <img src={l.image} alt="" className={pixelStyle ? styles.pixel : undefined} />
-                            {l.name}
-                          </button>
-                        )}
-                        <span className={styles.tools}>
-                          {i > 0 && (
-                            <>
-                              <button
-                                type="button"
-                                className={styles.eye}
-                                aria-label={`Move ${l.name} to the back`}
-                                title="Further to the back"
-                                disabled={i === 1}
-                                onClick={() => reorder(i, -1)}
-                              >
-                                <ArrowUpIcon />
-                              </button>
-                              <button
-                                type="button"
-                                className={styles.eye}
-                                aria-label={`Move ${l.name} to the front`}
-                                title="Further to the front"
-                                disabled={i === layers.length - 1}
-                                onClick={() => reorder(i, 1)}
-                              >
-                                <ArrowDownIcon />
-                              </button>
-                            </>
-                          )}
-                          <button
-                            type="button"
-                            className={styles.eye}
-                            aria-pressed={!l.hidden}
-                            aria-label={l.hidden ? `Show ${l.name}` : `Hide ${l.name}`}
-                            title={l.hidden ? 'Show' : 'Hide'}
-                            onClick={() => change(i, { hidden: !l.hidden })}
-                          >
-                            <EyeIcon open={!l.hidden} />
-                          </button>
-                          {i > 0 && !arrangeOnly && (
-                            <button
-                              type="button"
-                              className={`${styles.eye} ${styles.bin}`}
-                              aria-label={`Delete ${l.name}`}
-                              title="Delete this layer"
-                              onClick={() => remove(i)}
-                            >
-                              <TrashIcon />
-                            </button>
-                          )}
-                        </span>
-                      </li>
-                    ))}
-                  </ol>
-                  {!arrangeOnly && selected !== null && layers[selected] && (
-                    <form
-                      className={styles.editBox}
-                      onSubmit={(event) => {
-                        event.preventDefault()
-                        repaint()
-                      }}
-                    >
-                      <label htmlFor="repaint" className={styles.editTitle}>
-                        ✎ Repaint the {layers[selected].name}
-                      </label>
-                      <span className={styles.hint}>Describe the change</span>
-                      <textarea
-                        id="repaint"
-                        className={styles.editText}
-                        rows={4}
-                        placeholder="e.g. autumn leaves, orange and red"
-                        value={editText}
-                        maxLength={300}
-                        disabled={editing}
-                        onChange={(e) => setEditText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault()
-                            repaint()
-                          }
-                        }}
-                      />
-                      <Button type="submit" variant="primary" disabled={!editText.trim() || editing || working}>
-                        {editing ? 'Repainting… (~30 s)' : 'Repaint'}
-                      </Button>
-                      {editNote && <span className={styles.hint}>{editNote}</span>}
-                    </form>
-                  )}
-                </div>
-              </div>
-              <footer className={styles.footer}>
-                {openAct && openAct < (save?.play?.act ?? 1) ? (
-                  <>
-                    <Button href={storyLink}>Back</Button>
-                    <Button variant="primary" href={storyLink}>
-                      Back to the story →
-                    </Button>
-                  </>
+                  </span>
                 ) : (
-                  <>
-                    <Button href={drawLink}>Back</Button>
-                    <Button variant="primary" onClick={nextAct} disabled={saving === 'saving'}>
-                      {saving === 'saving' ? 'Saving…' : `Write act ${(save?.play?.act ?? 1) + 1} →`}
-                    </Button>
-                  </>
+                  <Button
+                    variant="primary"
+                    disabled={names.length === 0 || names.length > MAX_OBJECTS || splitting}
+                    onClick={split}
+                  >
+                    {splitting ? 'Splitting…' : 'Split'}
+                  </Button>
                 )}
               </footer>
             </>
-          )}
+          ) : null}
 
           {error && (
             <p className={styles.error} role="alert">
@@ -1440,6 +2091,17 @@ export default function LayersPage() {
             </p>
           )}
         </Panel>
+        {saveId() && save && (
+          <HeroLooks
+            saveId={saveId()!}
+            save={save}
+            onChange={setSave}
+            actText={layers.length > 0 && !arrangeOnly ? actText : undefined}
+            useHint={layers.length > 0 && !arrangeOnly ? 'Drag into the scene, or click to add it.' : undefined}
+            onUse={layers.length > 0 && !arrangeOnly ? (asset) => void addAsset(asset) : undefined}
+            adding={adding}
+          />
+        )}
       </main>
     </div>
   )

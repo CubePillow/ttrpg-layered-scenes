@@ -29,6 +29,11 @@ from dataclasses import asdict, dataclass
 
 import requests
 
+from . import dns_fallback
+
+# The tunnel's fresh name may be unknown to a home router's DNS: look it up publicly then
+dns_fallback.install()
+
 PLACEHOLDER_URLS = ("", "http://127.0.0.1:8765")        # the old default of Settings.remote_url: not a real server
 ROLES = ("generate", "split", "alt")      # alt: another splitter profile (Qwen-Image-Layered, SAM2, ...) started on demand
 _ENV = {"split": ("LAYERPROTO_URL", "LAYERPROTO_TOKEN"), "generate": ("LAYERPROTO_GEN_URL", "LAYERPROTO_GEN_TOKEN"),

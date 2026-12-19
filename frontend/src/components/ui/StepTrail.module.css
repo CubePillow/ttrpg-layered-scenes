@@ -36,3 +36,14 @@
   background: var(--accent);
   box-shadow: inset 0 0 0 2px var(--accent-hot);
 }
+
+/* A step that can be opened */
+.link {
+  color: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.link:hover {
+  color: var(--accent);
+}

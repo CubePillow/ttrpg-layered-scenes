@@ -50,3 +50,10 @@ a {
   outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
+
+/* The small boxes in the bottom right corner (App.tsx): stacked, all the same width, newest on top */
+
+/* Room under the page for the folded corner box (CornerDock), so it never covers a button */
+body {
+  padding-bottom: 48px;
+}

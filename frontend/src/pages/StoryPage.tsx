@@ -10,6 +10,7 @@ import { editStory, splitStory, storyText, wordsByHero, type StoryPiece } from '
 import { GUIDANCE } from '../data/guidance'
 import { roman } from '../data/roman'
 import styles from './StoryPage.module.css'
+import HeroLooks from '../components/heroes/HeroLooks'
 
 type SaveState = 'saved' | 'saving' | 'failed'
 
@@ -60,8 +61,14 @@ export default function StoryPage() {
       setMissing(true)
       return
     }
-    loadSave(id.current).then((loaded) => {
+    loadSave(id.current).then((found) => {
+      let loaded = found
       if (!loaded) return setMissing(true)
+      // This is where the story was left, for Load story
+      if (loaded.play && loaded.play.stage !== 'write') {
+        loaded = { ...loaded, play: { ...loaded.play, stage: 'write' } }
+        storeSave(id.current!, loaded).catch(() => undefined)
+      }
       setSave(loaded)
       setGmDirection(loaded.play?.gmDirection ?? '')
       setStory(loaded.play?.story ?? [])
@@ -114,15 +121,19 @@ export default function StoryPage() {
     wake()
   }
 
-  /** A spoken phrase goes in where the cursor is, from whoever is writing. */
-  const dictation = useDictation((phrase) => {
-    if (!phrase) return
+  /** Words go in where the cursor is (a spoken phrase, an asset's name), with a space before them if needed */
+  const insert = (phrase: string) => {
     const text = storyText(pieces)
     const at = field.current?.selectionEnd ?? text.length
     const spaced = at > 0 && !/\s/.test(text[at - 1]) && /^\w/.test(phrase) ? ` ${phrase}` : phrase
     type(text.slice(0, at) + spaced + text.slice(at))
     setCaret(at + spaced.length) // The field may not have focus while speaking, so move the drawn cursor too
     requestAnimationFrame(() => field.current?.setSelectionRange(at + spaced.length, at + spaced.length))
+  }
+
+  /** A spoken phrase goes in where the cursor is, from whoever is writing. */
+  const dictation = useDictation((phrase) => {
+    if (phrase) insert(phrase)
   })
 
   if (missing) {
@@ -186,6 +197,7 @@ export default function StoryPage() {
 
   return (
     <Frame
+      save={save}
       actions={
         <>
           <SettingsMenu settings={settingsOf(save)} onChange={changeSettings} />
@@ -363,6 +375,17 @@ export default function StoryPage() {
           Draw this scene
         </Button>
       </div>
+      {saveId() && (
+        <HeroLooks
+          saveId={saveId()!}
+          save={save}
+          onChange={setSave}
+          actText={storyText(pieces)}
+          useHint="Drag into the text, or click to write it in."
+          onUse={(asset) => insert(asset.kind === 'prop' ? `the ${asset.name}` : asset.name)}
+          textOf={(asset) => (asset.kind === 'prop' ? `the ${asset.name}` : asset.name)}
+        />
+      )}
     </Frame>
   )
 }
@@ -404,14 +427,14 @@ function BrushIcon() {
   )
 }
 
-function Frame({ actions, children }: { actions?: ReactNode; children: ReactNode }) {
+function Frame({ actions, children, save }: { actions?: ReactNode; children: ReactNode; save?: Save | null }) {
   return (
     <div className={styles.page}>
       <PixelScene highlight={null} className={styles.scene} />
       <div className={styles.shade} />
       <main className={styles.content}>
         <div className={styles.topBar}>
-          <ActSteps current={0} />
+          <ActSteps current={0} save={save} saveId={saveId()} />
           <div className={styles.topActions}>
             <Button href="/">Home</Button>
             <MusicToggle />

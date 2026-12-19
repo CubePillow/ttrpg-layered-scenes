@@ -28,12 +28,13 @@ let stored: number
 let edited: { image: string; prompt: string }[]
 
 const savedLayers = () => saves.s1.play!.acts![0].layers
-/** The layers in the list at the side, back to front */
+/** The layers in the list at the side, back to front (the list shows the front layer on top, as editors do) */
 const names = () =>
   screen
     .getAllByRole('listitem')
     .filter((li) => li.querySelector('button[aria-label^="Hide"], button[aria-label^="Show"]'))
     .map((li) => li.querySelector('input')?.value ?? li.querySelector('button')?.textContent?.trim())
+    .reverse()
 
 function setup(act = 1) {
   saves = {
@@ -219,10 +220,10 @@ describe('selecting', () => {
     render(<LayersPage />)
     await screen.findByRole('button', { name: 'cottage' })
     expect(screen.queryByRole('button', { name: 'Cut to new layer' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete part' })).toBeNull()
     await selectOnCottage()
     expect(button('Cut to new layer')).toBeTruthy()
-    expect(button('Delete')).toBeTruthy()
+    expect(button('Delete part')).toBeTruthy()
     drag(outline(), [90, 90], [90, 90]) // A click on the picture clears the selection
     expect(screen.queryByRole('button', { name: 'Cut to new layer' })).toBeNull()
   })
@@ -249,23 +250,23 @@ describe('selecting', () => {
 describe('the layer arrows', () => {
   const stacking = () => [...screen.getByLabelText('The scene').querySelectorAll('img')].map((img) => img.alt)
 
-  it('move a layer the way they point: up the list is further back, down the list further to the front', async () => {
+  it('move a layer the way they point: up the list is further to the front, down the list further back', async () => {
     render(<LayersPage />)
     await screen.findByRole('button', { name: 'cottage' })
     expect(names()).toEqual(['Background', 'cottage', 'fox'])
-    expect(stacking()).toEqual(['Background', 'cottage', 'fox']) // The list starts with the back
-    // In each row the up arrow comes first and is the one that moves the layer up the list (toward the back)
+    expect(stacking()).toEqual(['Background', 'cottage', 'fox']) // The list ends with the back
+    // In each row the up arrow comes first and is the one that moves the layer up the list (toward the front)
     const arrows = button('Move fox to the back').parentElement!.querySelectorAll('button[aria-label^="Move"]')
     expect([...arrows].map((b) => b.getAttribute('aria-label'))).toEqual([
-      'Move fox to the back',
       'Move fox to the front',
+      'Move fox to the back',
     ])
 
-    fireEvent.click(button('Move fox to the back')) // The up arrow
+    fireEvent.click(button('Move fox to the back')) // The down arrow
     expect(names()).toEqual(['Background', 'fox', 'cottage'])
     expect(stacking()).toEqual(['Background', 'fox', 'cottage']) // The picture follows the list
 
-    fireEvent.click(button('Move fox to the front')) // The down arrow
+    fireEvent.click(button('Move fox to the front')) // The up arrow
     expect(names()).toEqual(['Background', 'cottage', 'fox'])
     expect(stacking()).toEqual(['Background', 'cottage', 'fox'])
   })
@@ -273,8 +274,8 @@ describe('the layer arrows', () => {
   it('cannot go past the ends of the list', async () => {
     render(<LayersPage />)
     await screen.findByRole('button', { name: 'cottage' })
-    expect(button('Move cottage to the back')).toHaveProperty('disabled', true) // Top of the movable layers
-    expect(button('Move fox to the front')).toHaveProperty('disabled', true) // Bottom of the list
+    expect(button('Move cottage to the back')).toHaveProperty('disabled', true) // Bottom of the movable layers
+    expect(button('Move fox to the front')).toHaveProperty('disabled', true) // Top of the list
   })
 })
 
@@ -282,29 +283,29 @@ describe('picking a layer', () => {
   const layerOnStage = (name: string) => screen.getByAltText(name).parentElement as HTMLElement
   const pickedName = () => screen.queryByText(/Repaint the/)?.textContent
 
-  it('happens in the list only: a click on the picture neither picks a layer nor changes the picked one', async () => {
+  it('happens with a click on a layer too, as in image editors, but not on the empty picture', async () => {
     render(<LayersPage />)
     await screen.findByRole('button', { name: 'cottage' })
     expect(pickedName()).toBeUndefined()
-    drag(layerOnStage('fox'), [10, 10], [10, 10]) // A click on a layer, with nothing picked
-    expect(pickedName()).toBeUndefined()
-    fireEvent.click(button('cottage')) // In the list
+    drag(layerOnStage('fox'), [10, 10], [10, 10]) // A click on a layer picks it
+    expect(pickedName()).toMatch(/fox/)
+    fireEvent.click(button('cottage')) // So does the list
     expect(pickedName()).toMatch(/cottage/)
-    drag(layerOnStage('fox'), [10, 10], [10, 10]) // A click on another layer
-    drag(screen.getByTestId('selection').parentElement!, [90, 90], [90, 90]) // Or on the empty picture
+    drag(screen.getByTestId('selection').parentElement!, [90, 90], [90, 90]) // The empty picture keeps it
     expect(pickedName()).toMatch(/cottage/)
   })
 
-  it('still lets the picked layer be dragged, and not any other', async () => {
+  it('drags the layer that was clicked, picked or not', async () => {
     render(<LayersPage />)
     await screen.findByRole('button', { name: 'cottage' })
     fireEvent.click(button('cottage'))
     const left = (name: string) => layerOnStage(name).style.left
     const [cottage, fox] = [left('cottage'), left('fox')]
-    drag(layerOnStage('fox'), [10, 10], [30, 10])
-    expect(left('fox')).toBe(fox)
     drag(layerOnStage('cottage'), [10, 10], [30, 10])
     expect(left('cottage')).not.toBe(cottage)
+    drag(layerOnStage('fox'), [10, 10], [30, 10])
+    expect(left('fox')).not.toBe(fox)
+    expect(pickedName()).toMatch(/fox/)
   })
 
   it('clears the selection with a click elsewhere in the picture, but keeps the layer picked', async () => {
@@ -323,7 +324,7 @@ describe('cutting', () => {
     drag(outline(), [60, 60], [90, 90], { shiftKey: true })
     fireEvent.click(button('Cut to new layer'))
 
-    await screen.findByText('Selection 1')
+    await screen.findByRole('button', { name: 'Selection 1' })
     expect(names()).toEqual(['Background', 'cottage', 'Selection 1', 'fox'])
     expect(vi.mocked(bakeSelection)).toHaveBeenCalledTimes(1)
     const [, , shapes, block, wanted, change] = vi.mocked(bakeSelection).mock.calls[0]
@@ -351,16 +352,16 @@ describe('cutting', () => {
   it('numbers a second cut after the first', async () => {
     await selectOnCottage()
     fireEvent.click(button('Cut to new layer'))
-    await screen.findByText('Selection 1')
+    await screen.findByRole('button', { name: 'Selection 1' })
     fireEvent.click(await screen.findByRole('button', { name: 'cottage' }))
     drag(outline(), [10, 10], [50, 50])
     fireEvent.click(button('Cut to new layer'))
-    await screen.findByText('Selection 2')
+    await screen.findByRole('button', { name: 'Selection 2' })
   })
 
   it('deletes the selected part and keeps the layer, with a note', async () => {
     await selectOnCottage()
-    fireEvent.click(button('Delete'))
+    fireEvent.click(button('Delete part'))
 
     await waitFor(() => {
       expect(savedLayers()[1].cuts).toEqual(['part removed'])
@@ -389,7 +390,7 @@ describe('cutting', () => {
     fireEvent.click(button('Cut to new layer'))
     await waitFor(() => expect(bakeSelection).toHaveBeenCalledTimes(1))
     vi.mocked(bakeSelection).mockResolvedValueOnce('all')
-    fireEvent.click(button('Delete'))
+    fireEvent.click(button('Delete part'))
     await waitFor(() => expect(bakeSelection).toHaveBeenCalledTimes(2))
     expect(names()).toEqual(['Background', 'cottage', 'fox'])
     expect(pixelized).toHaveLength(1) // Only the one when the act was opened
@@ -491,7 +492,7 @@ describe('repainting after a cut', () => {
   it('repaints a cut-out layer from its own picture, as its own layer', async () => {
     await selectOnCottage()
     fireEvent.click(button('Cut to new layer'))
-    await screen.findByText('Selection 1')
+    await screen.findByRole('button', { name: 'Selection 1' })
     await repaintWith('autumn red')
     // The model gets the picture of the part alone, and is asked about the layer by its name
     expect(edited[0].image).toBe('data:image/png;base64,PART1')
@@ -505,7 +506,7 @@ describe('repainting after a cut', () => {
   it('repaints the layer a part was cut from, without the part', async () => {
     await selectOnCottage()
     fireEvent.click(button('Cut to new layer'))
-    await screen.findByText('Selection 1')
+    await screen.findByRole('button', { name: 'Selection 1' })
     fireEvent.click(button('cottage'))
     await repaintWith('weathered stone')
     expect(edited[0].image).toBe('data:image/png;base64,REST1')
@@ -522,5 +523,36 @@ describe('repainting after a cut', () => {
     await waitFor(() => expect(savedLayers()[1].pictureId).toBe('new-1'))
     await repaintWith('weathered stone')
     expect(edited[0].image).toBe('data:image/png;base64,REST1')
+  })
+})
+
+describe('dropping the selection', () => {
+  it('drops it with Esc and changes no layer', async () => {
+    render(<LayersPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'cottage' }))
+    fireEvent.click(button('Rectangle'))
+    const area = screen.getByTestId('selection')
+    fireEvent.pointerDown(area, { clientX: 10, clientY: 10, pointerId: 1 })
+    fireEvent.pointerMove(area, { clientX: 60, clientY: 60, pointerId: 1 })
+    fireEvent.pointerUp(area, { clientX: 60, clientY: 60, pointerId: 1 })
+    const before = names()
+    expect(button('Delete part')).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('button', { name: 'Delete part' })).toBeNull()
+    expect(names()).toEqual(before)
+  })
+})
+
+describe('Reset', () => {
+  it('goes back to how the layers were when the page opened, deleted ones too, and Undo takes it back', async () => {
+    render(<LayersPage />)
+    await screen.findByRole('button', { name: 'cottage' })
+    const opened = names()
+    fireEvent.click(button('Delete fox'))
+    expect(names()).toEqual(opened.filter((n) => n !== 'fox'))
+    fireEvent.click(button('Reset'))
+    expect(names()).toEqual(opened)
+    fireEvent.click(screen.getByTitle('Undo (Ctrl+Z)'))
+    expect(names()).toEqual(opened.filter((n) => n !== 'fox'))
   })
 })

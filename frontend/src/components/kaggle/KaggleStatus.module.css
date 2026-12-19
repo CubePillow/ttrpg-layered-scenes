@@ -1,12 +1,8 @@
 .box {
-  position: fixed;
-  z-index: 20;
-  right: 12px;
-  bottom: 12px;
+  /* Placed by the corner dock (App.tsx), as wide as the boxes above it */
   display: grid;
   justify-items: stretch;
-  width: fit-content;
-  max-width: calc(100vw - 24px);
+  width: 100%;
   background: var(--panel);
   box-shadow: 0 0 0 3px var(--border);
 }
@@ -73,7 +69,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
-  width: min(340px, calc(100vw - 24px));
+  width: 100%;
+  box-sizing: border-box;
   padding: 14px;
   background: var(--panel);
   border-bottom: 2px solid var(--border);

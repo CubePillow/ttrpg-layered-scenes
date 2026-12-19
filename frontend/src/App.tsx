@@ -1,5 +1,6 @@
+import ResumePage from './pages/ResumePage'
 import { useUiFeedback } from './audio/useUiFeedback'
-import KaggleStatus from './components/kaggle/KaggleStatus'
+import CornerDock from './components/dock/CornerDock'
 import DrawPage from './pages/DrawPage'
 import HomePage from './pages/HomePage'
 import LayersPage from './pages/LayersPage'
@@ -23,6 +24,8 @@ export default function App() {
     page = <LayersPage />
   } else if (path === '/draw') {
     page = <DrawPage />
+  } else if (path === '/play') {
+    page = <ResumePage />
   } else if (path === '/story') {
     page = <StoryPage />
   } else {
@@ -31,8 +34,8 @@ export default function App() {
 
   return (
     <>
-      {page}
-      <KaggleStatus />
+      {/* One box in the bottom right corner: Kaggle, and the Heroes tab for a page with heroes (HeroLooks) */}
+      <CornerDock>{page}</CornerDock>
     </>
   )
 }

@@ -7,6 +7,7 @@ import type { Hero } from './heroes'
 import type { ScenePrompt } from './aiPrompt'
 import type { Settings } from './settings'
 import type { StoryPiece } from './story'
+import type { AssetSave } from './assets'
 
 export const SAVE_VERSION = 2
 
@@ -37,6 +38,8 @@ export type LayerSave = {
   hidden: boolean
   /** The repaint instructions this layer went through, oldest first */
   edits?: string[]
+  /** The asset picture the layer shows, if it came from the assets or was kept to them */
+  asset?: string
   /** What was cut from this layer or out of another to make it ("part removed", "cut out of fox"), which the act's text and prompt mention */
   cuts?: string[]
   /** On the background only: the layers deleted from this act, which the act's text and prompt mention as removed */
@@ -62,7 +65,23 @@ export const actStart = (play: PlaySave | null | undefined, number: number) =>
 /** Where the act being played stands: still being written, or drawn */
 export type ActState = 'writing' | 'drawn'
 
+/** The step of the act a story was left at, where Load story opens it again */
+export type Stage = 'write' | 'draw' | 'split' | 'layers'
+
+/** The picture picked on the drawing page, kept so the Split step opens with it again */
+export type PickedSave = {
+  act: number
+  seed: number
+  prompt: string
+  pictureId: string
+  assets?: { id: string; pictureId: string }[]
+}
+
 export type PlaySave = {
+  /** The step of the act being played that was open last */
+  stage?: Stage
+  /** The picture picked for the act being played */
+  picked?: PickedSave
   /** The act being played, from 1 */
   act?: number
   /** Kept for saves from before acts */
@@ -71,11 +90,17 @@ export type PlaySave = {
   /** The gamemaster's direction for the players' story contributions */
   gmDirection?: string
   story?: StoryPiece[]
+  /** Each hero's chosen look: a transparent picture of them standing, by hero id -> picture id (pictures.py) */
+  heroLooks?: Record<string, string>
+  /** Layers kept to use again in later scenes (data/assets.ts); the heroes' looks are assets too */
+  assets?: AssetSave[]
   /** The AI summary of the act being played (drawing page), as the players edited it, and whether it is drawn */
   scenePrompt?: ScenePrompt
   acts?: ActSave[]
   /** The picture prompt as last written on the drawing page, for the act being played */
   draft?: { act: number; prompt: string }
+  /** The pictures drawn for the act being played, so the drawing page shows them again instead of drawing anew */
+  drawn?: { act: number; pictures: { seed: number; pictureId: string; prompt: string }[] }
 } & Record<string, unknown>
 
 export type Save = {

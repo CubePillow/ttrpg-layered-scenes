@@ -1,0 +1,72 @@
+/* Kaggle's status in the bottom right corner, on pages without the side panel; folds down to one bar */
+.dock {
+  position: fixed;
+  z-index: 20;
+  right: 12px;
+  bottom: 12px;
+  display: grid;
+  width: min(300px, calc(100vw - 24px));
+  background: var(--panel);
+  box-shadow: 0 0 0 3px var(--border);
+}
+
+.view {
+  max-height: min(72svh, 580px);
+  overflow-y: auto;
+  border-bottom: 2px solid var(--border);
+}
+
+.view[hidden] {
+  display: none;
+}
+
+/* The window inside loses its own frame: the box is the frame */
+.view > aside {
+  box-shadow: none;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fold {
+  margin-left: auto;
+  color: var(--text-dim);
+}
+
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--text-dim);
+}
+
+.account,
+.notebook,
+.session,
+.stopping {
+  background: var(--accent);
+}
+
+.ready {
+  background: #7fcf62;
+}
+
+.failed,
+.offline {
+  background: #d9534f;
+}
+
+.percent {
+  color: var(--accent);
+}

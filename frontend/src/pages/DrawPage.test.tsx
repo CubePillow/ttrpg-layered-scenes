@@ -11,6 +11,7 @@ import DrawPage from './DrawPage'
 
 vi.mock('../components/pixel-scene/PixelScene', () => ({ default: () => null }))
 vi.mock('../components/ui/MusicToggle', () => ({ default: () => null })) // jsdom has no AudioContext
+vi.mock('../components/heroes/HeroLooks', () => ({ default: () => null })) // draws hero looks; its own window
 
 const party = [
   { id: 'h1', classId: 'wizard', name: 'Mira', color: '#4f7fd9' },
@@ -72,6 +73,8 @@ beforeEach(() => {
         seeds.push(body.seed)
         return json({ image: 'data:image/png;base64,AAAA' })
       }
+      if (url === '/api/pictures' && init?.method === 'POST') return json({ id: `p${seeds.length}` })
+      if (url.startsWith('/api/pictures/')) return new Response(new Blob(['png'], { type: 'image/png' }))
       const id = decodeURIComponent(url.split('/').pop()!)
       if (init?.method === 'PUT') {
         saves[id] = JSON.parse(String(init.body))
@@ -166,13 +169,18 @@ describe('editing the summary in place', () => {
 
   it('saves the players’ changes by themselves, keeps them after a reload, and can go back to the AI’s words', async () => {
     const view = render(<DrawPage />)
-    fireEvent.change(await screen.findByLabelText(/The AI's summary/), { target: { value: 'A blue dragon over our tower.' } })
+    fireEvent.change(await screen.findByLabelText(/The AI's summary/), {
+      target: { value: 'A blue dragon over our tower.' },
+    })
     await waitFor(() => expect(stored().text).toBe('A blue dragon over our tower.'), { timeout: 2000 })
     expect(stored().generated).toBe(SUMMARY.prompt)
 
     view.unmount()
     render(<DrawPage />)
-    expect((await screen.findByLabelText(/The AI's summary/)) as HTMLTextAreaElement).toHaveProperty('value', 'A blue dragon over our tower.')
+    expect((await screen.findByLabelText(/The AI's summary/)) as HTMLTextAreaElement).toHaveProperty(
+      'value',
+      'A blue dragon over our tower.',
+    )
     expect(screen.getByText('edited')).toBeTruthy()
 
     fireEvent.click(button(/Back to the AI's words/))
@@ -244,9 +252,15 @@ describe('choosing what the painter reads', () => {
 
   it('opens a save from the first version on the summary it confirmed', async () => {
     // JSON drops the undefined "selected", as an old save never had it
-    saves.s1.play!.scenePrompt = { ...made({ text: 'Confirmed long ago.', conflicts: [] }), selected: undefined, confirmed: true } as unknown as ScenePrompt
+    saves.s1.play!.scenePrompt = {
+      ...made({ text: 'Confirmed long ago.', conflicts: [] }),
+      selected: undefined,
+      confirmed: true,
+    } as unknown as ScenePrompt
     render(<DrawPage />)
-    expect(((await screen.findByLabelText(/The AI's summary/)) as HTMLTextAreaElement).value).toBe('Confirmed long ago.')
+    expect(((await screen.findByLabelText(/The AI's summary/)) as HTMLTextAreaElement).value).toBe(
+      'Confirmed long ago.',
+    )
   })
 })
 
@@ -326,5 +340,22 @@ describe('specifying the number of variants', () => {
     expect(screen.getByRole('switch', { name: /Choose how many pictures to draw/ })).toBeTruthy()
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('switch')).toBeNull()
+  })
+})
+
+describe('the drawn versions', () => {
+  it('are kept with the act, and come back when the page opens again instead of being drawn again', async () => {
+    saves.s1.play!.scenePrompt = made()
+    const first = render(<DrawPage />)
+    await waitFor(() => expect(button(/Draw 3 variants/)).toHaveProperty('disabled', false))
+    fireEvent.click(button(/Draw 3 variants/))
+    await waitFor(() => expect(saves.s1.play!.drawn?.pictures).toHaveLength(3))
+    expect(saves.s1.play!.drawn!.act).toBe(1)
+    first.unmount()
+
+    const before = painted.length
+    render(<DrawPage />)
+    await waitFor(() => expect(screen.getAllByAltText(/^Variant \d$/)).toHaveLength(3))
+    expect(painted).toHaveLength(before) // Nothing drawn again
   })
 })
