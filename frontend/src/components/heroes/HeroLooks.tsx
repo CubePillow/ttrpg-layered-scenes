@@ -12,8 +12,10 @@ import {
   withoutItem,
   withoutPicture,
   withoutProp,
+  withProp,
   type Asset,
 } from '../../data/assets'
+import { picturesFromFiles } from '../../data/importAssets'
 import type { PlaySave } from '../../data/saves'
 import { type Hero } from '../../data/heroes'
 import styles from './HeroLooks.module.css'
@@ -45,6 +47,8 @@ type Props = {
   onPickLayer?: (index: number) => void
   /** Takes a layer of the scene (one of `sceneOnly`) out of its folder, leaving it in the scene */
   onDropLayer?: (index: number) => void
+  /** × on an item of "In this act": the layers page takes it out of the scene, and it stays in the assets */
+  onForgetInAct?: (asset: Asset) => void
   /**
    * What clicking an asset does on this page: write its name into the text, add it to the prompt, add it to the
    * scene. Dragging does the same where it is dropped (`textOf` is the text a drag carries into a text field).
@@ -77,6 +81,7 @@ export default function HeroLooks({
   sceneOnly,
   onPickLayer,
   onDropLayer,
+  onForgetInAct,
   onUse,
   useHint,
   textOf,
@@ -197,6 +202,28 @@ export default function HeroLooks({
     } catch (failure) {
       setError((failure as Error).message)
     }
+  }
+
+  /** Pictures from the computer (single pictures, or a layers ZIP exported earlier) become items, one each */
+  const [importing, setImporting] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const importFiles = async (files: File[]) => {
+    if (files.length === 0) return
+    setImporting(true)
+    setError(null)
+    try {
+      const pictures = await picturesFromFiles(files)
+      if (pictures.length === 0) throw new Error('No picture found: choose PNG, JPEG or WebP files, or a layers ZIP.')
+      let play = latest.current.play
+      for (const p of pictures) play = withProp(play, p.name, await storePicture(saveId, p.image), crypto.randomUUID())
+      const next: Save = { ...latest.current, play }
+      await storeSave(saveId, next)
+      latest.current = next
+      onChange(next)
+    } catch (failure) {
+      setError((failure as Error).message)
+    }
+    setImporting(false)
   }
 
   /** Takes a kept prop, its whole folder, out of the library */
@@ -348,9 +375,18 @@ export default function HeroLooks({
         <button
           type="button"
           className={styles.corner}
-          aria-label={`Remove ${asset.name} from the assets`}
-          title={many ? 'Remove the folder and all its pictures' : 'Remove from the assets'}
-          onClick={() => void forget(asset)}
+          // On the layers page, × of an item in this act only takes it out of the scene: the asset stays in the library
+          aria-label={
+            mentioned && onForgetInAct ? `Take ${asset.name} out of the scene` : `Remove ${asset.name} from the assets`
+          }
+          title={
+            mentioned && onForgetInAct
+              ? 'Take it out of the scene (it stays in the assets)'
+              : many
+                ? 'Remove the folder and all its pictures'
+                : 'Remove from the assets'
+          }
+          onClick={() => (mentioned && onForgetInAct ? onForgetInAct(asset) : void forget(asset))}
         >
           ×
         </button>
@@ -471,7 +507,31 @@ export default function HeroLooks({
             {party.map((hero) => choices[hero.id] && picker(hero, choices[hero.id]))}
           </section>
           <section className={styles.group} aria-label="Items">
-            <h4 className={styles.groupHead}>Items</h4>
+            <h4 className={styles.groupHead}>
+              Items
+              <button
+                type="button"
+                className={styles.importButton}
+                onClick={() => fileInput.current?.click()}
+                disabled={importing}
+                title="Import pictures from your computer (PNG, JPEG, WebP) or a layers ZIP: each one becomes an item"
+              >
+                {importing ? 'Importing…' : '+ Import'}
+              </button>
+              <input
+                ref={fileInput}
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp,.zip,image/png,image/jpeg,image/webp,application/zip"
+                multiple
+                hidden
+                aria-label="Import items"
+                onChange={(event) => {
+                  const chosen = [...(event.target.files ?? [])]
+                  event.target.value = '' // The same file can be chosen again
+                  void importFiles(chosen)
+                }}
+              />
+            </h4>
             {props.length > 0 && <div className={styles.list}>{props.map((a) => cell(a))}</div>}
             {/* How to keep one, in as few words as possible */}
             <p className={styles.note}>

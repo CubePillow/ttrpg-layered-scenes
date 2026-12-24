@@ -555,3 +555,25 @@
 .notKept {
   border-style: dashed;
 }
+
+/* Items' Import button, at the end of the heading */
+.groupHead:has(.importButton) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.importButton {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.importButton:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
