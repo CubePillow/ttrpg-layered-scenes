@@ -17,7 +17,8 @@ import type { PlaySave, Save } from './saves'
  * dragged in. A save from before items had their own id kept a folder as one entry with `pictures`: it is read as
  * one item per picture.
  */
-export type AssetSave = { id: string; name: string; pictureId: string; pictures?: string[] }
+/** `imported`: brought in from a file, so it waits in the assets until it is dragged into a scene */
+export type AssetSave = { id: string; name: string; pictureId: string; pictures?: string[]; imported?: boolean }
 
 export type Asset = {
   /** "hero:<hero id>" or "prop:<asset id>" */
@@ -33,6 +34,8 @@ export type Asset = {
   /** The words that find it in a text, in lower case */
   words: string[]
   hero?: Hero
+  /** Every item of the folder was imported: it never goes into a scene by itself */
+  imported?: boolean
 }
 
 const wordsOfName = (name: string) =>
@@ -70,6 +73,7 @@ export function library(save: Save | null): Asset[] {
     pictures: items.map((x) => x.pictureId),
     items: items.map((x) => ({ id: x.id, pictureId: x.pictureId })),
     words: wordsOfName(items[0].name),
+    ...(items.every((x) => x.imported) ? { imported: true } : {}),
   }))
   return [...heroes, ...props]
 }
@@ -101,7 +105,8 @@ export function forText(assets: Asset[], text: string): { asset: Asset; mentione
  */
 function itemsOf(play: PlaySave | null | undefined): AssetSave[] {
   return (play?.assets ?? []).flatMap((a) => {
-    if (!a.pictures || a.pictures.length === 0) return [{ id: a.id, name: a.name, pictureId: a.pictureId }]
+    if (!a.pictures || a.pictures.length === 0)
+      return [{ id: a.id, name: a.name, pictureId: a.pictureId, ...(a.imported ? { imported: true } : {}) }]
     const all = a.pictures.includes(a.pictureId) ? a.pictures : [...a.pictures, a.pictureId]
     const ordered = [...all.filter((p) => p !== a.pictureId), a.pictureId]
     return ordered.map((pictureId, k) => ({ id: k === 0 ? a.id : `${a.id}-${pictureId}`, name: a.name, pictureId }))
@@ -114,8 +119,14 @@ const folderName = (items: AssetSave[], id: string) => items.find((x) => x.id ==
 const withItems = (play: PlaySave | null, items: AssetSave[]): PlaySave => ({ ...(play ?? {}), assets: items })
 
 /** The play part of a save with one more kept item, with its own id; one of the same name goes in that folder, as its cover */
-export function withProp(play: PlaySave | null, name: string, pictureId: string, id: string): PlaySave {
-  return withItems(play, [...itemsOf(play), { id, name, pictureId }])
+export function withProp(
+  play: PlaySave | null,
+  name: string,
+  pictureId: string,
+  id: string,
+  imported = false,
+): PlaySave {
+  return withItems(play, [...itemsOf(play), { id, name, pictureId, ...(imported ? { imported: true } : {}) }])
 }
 
 /** The play part of a save with another item of a folder as its cover (moved last) */

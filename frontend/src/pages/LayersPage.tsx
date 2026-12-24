@@ -42,7 +42,7 @@ import { settingsOf, withSettings, type Settings } from '../data/settings'
 import { editStory, splitStory, storyText, type StoryPiece } from '../data/story'
 import { exportLayersZip, exportScenePng, fileSafe, pictureSize } from '../data/exportScene'
 import { keptImage, rubAt, shownImage, startRubbing, type Rubbing } from '../data/eraser'
-import { forText, isMentioned, library, textWords, withProp, type Asset } from '../data/assets'
+import { library, withProp, type Asset } from '../data/assets'
 import HeroLooks from '../components/heroes/HeroLooks'
 import { resizedBox, rotatedBy } from '../data/layerTransform'
 import { apply, frameBounds, frameChange, placeLike, type Frame, type Point } from '../data/affine'
@@ -824,27 +824,14 @@ export default function LayersPage() {
     placedFor.current = key
     const have = new Set(layers.map((l) => l.name.toLowerCase()))
     const deleted = new Set((layers[0].removed ?? []).map((n) => n.toLowerCase()))
-    // What the painter read, without the notes on deleted layers ("tree: removed")
-    const drew = textWords(picked.prompt.replace(/[^,.]*: removed/g, ''))
-    // The picture of a folder chosen on the drawing page, by the folder's name (its id changes if it was kept anew)
+    // Only the assets chosen as "Use asset" on the drawing page go in: they were left out of the picture. One drawn
+    // new is in the picture already (and split out of it), and an imported one waits in the assets
     const all = library(save)
-    const chosen = new Map(
-      (picked.assets ?? []).flatMap((c) => {
-        const name = all.find((a) => a.id === c.id || a.pictures.includes(c.pictureId))?.name.toLowerCase()
-        return name ? [[name, c.pictureId] as const] : []
-      }),
-    )
-    // What the drawing has is what its prompt asked for: an asset drawn new is in the picture (and split out of
-    // it), so the kept one does not go in too; one left out of the prompt goes in from the assets
-    const missing = forText(all, actText)
-      .filter(({ mentioned }) => mentioned)
-      .map(({ asset }) => asset)
-      .filter((a) => !have.has(a.name.toLowerCase()) && !deleted.has(a.name.toLowerCase()))
-      .filter((a) => !isMentioned(a, drew))
-      .map((a) => {
-        const p = chosen.get(a.name.toLowerCase())
-        return p && a.pictures.includes(p) ? { ...a, pictureId: p } : a
-      })
+    const missing = (picked.assets ?? []).flatMap((c) => {
+      const a = all.find((x) => x.id === c.id || x.pictures.includes(c.pictureId))
+      if (!a || have.has(a.name.toLowerCase()) || deleted.has(a.name.toLowerCase())) return []
+      return [a.pictures.includes(c.pictureId) ? { ...a, pictureId: c.pictureId } : a]
+    })
     if (missing.length === 0) return
     void withAssets(layers, missing)
       .then((next) => {
@@ -1168,7 +1155,17 @@ export default function LayersPage() {
       if (kind === 'scene') {
         await exportScenePng(layers, size, pixelStyle, baseName)
       } else {
-        await exportLayersZip(layers, size, pixelStyle, baseName)
+        // Each layer says what it is, so the ZIP can be imported again as the background, heroes and items
+        const looks = Object.entries(save?.play?.heroLooks ?? {})
+        const party = save?.setup.party ?? []
+        const marked = layers.map((l, i) => {
+          const heroId =
+            looks.find(([, picture]) => picture === l.asset)?.[0] ??
+            party.find((h) => h.name.toLowerCase() === l.name.toLowerCase())?.id
+          const kind = i === 0 ? ('background' as const) : heroId ? ('hero' as const) : ('item' as const)
+          return { ...l, kind, ...(i > 0 && heroId ? { heroId } : {}) }
+        })
+        await exportLayersZip(marked, size, pixelStyle, baseName)
       }
     } catch {
       setError('The export did not work. Please try again.')
