@@ -4,7 +4,10 @@
  * named after its file and cut to what it shows. The scene's background is left out: it is no item.
  */
 
-export type ImportedPicture = { name: string; image: string }
+import { SCENE_FILE, type SceneEntry } from './exportScene'
+
+/** `heroId`: the hero it was in the exported scene, as its scene file says */
+export type ImportedPicture = { name: string; image: string; heroId?: string }
 
 const PICTURE = /\.(png|jpe?g|webp)$/i
 
@@ -109,20 +112,34 @@ export async function picturesFromFiles(
   files: File[],
   trim: (src: string) => Promise<string | null> = trimmed,
 ): Promise<ImportedPicture[]> {
-  const found: { name: string; blob: Blob }[] = []
+  const found: { name: string; blob: Blob; entry?: SceneEntry }[] = []
   for (const file of files) {
     if (/\.zip$/i.test(file.name)) {
-      for (const inner of await readZip(new Uint8Array(await file.arrayBuffer())))
+      const inside = await readZip(new Uint8Array(await file.arrayBuffer()))
+      // A ZIP exported by this app says what each layer is: its full name, and whether it is the background or a hero
+      const scene = inside.find((f) => f.name.split('/').pop() === SCENE_FILE)
+      const entries = new Map<string, SceneEntry>()
+      try {
+        if (scene) for (const e of JSON.parse(new TextDecoder().decode(scene.data)).layers ?? []) entries.set(e.file, e)
+      } catch {
+        // An unreadable scene file: the pictures are still named after their files
+      }
+      for (const inner of inside)
         if (PICTURE.test(inner.name))
-          found.push({ name: inner.name, blob: new Blob([inner.data as BlobPart], { type: typeOf(inner.name) }) })
+          found.push({
+            name: inner.name,
+            blob: new Blob([inner.data as BlobPart], { type: typeOf(inner.name) }),
+            entry: entries.get(inner.name.split('/').pop()!),
+          })
     } else if (PICTURE.test(file.name)) found.push({ name: file.name, blob: file })
   }
   const out: ImportedPicture[] = []
-  for (const { name, blob } of found) {
-    const item = nameOfFile(name)
-    if (item.toLowerCase() === 'background') continue
+  for (const { name, blob, entry } of found) {
+    const item = entry?.name ?? nameOfFile(name)
+    if (entry ? entry.kind === 'background' : item.toLowerCase() === 'background') continue
     const image = await trim(await dataUrl(blob))
-    if (image) out.push({ name: item, image })
+    if (image)
+      out.push({ name: item, image, ...(entry?.kind === 'hero' && entry.heroId ? { heroId: entry.heroId } : {}) })
   }
   return out
 }

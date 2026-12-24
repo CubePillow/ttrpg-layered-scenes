@@ -39,4 +39,26 @@ describe('importing assets', () => {
     expect(pictures.map((p) => p.name)).toEqual(['tree', 'cat'])
     expect(pictures.every((p) => p.image.startsWith('data:image/png'))).toBe(true)
   })
+
+  it('knows the background, heroes and full names again from the scene file of an exported ZIP', async () => {
+    const at = { x: 0, y: 0, w: 1, h: 1, rotation: 0, flipped: false }
+    const scene = {
+      layers: [
+        { file: '01-sky.png', name: 'Sky', kind: 'background', ...at },
+        { file: '02-aria.png', name: 'Aria', kind: 'hero', heroId: 'h1', ...at },
+        { file: '03-old-oak.png', name: 'Old Oak', kind: 'item', ...at },
+      ],
+    }
+    const zip = makeZip([
+      { name: '01-sky.png', data: bytes('sky') },
+      { name: '02-aria.png', data: bytes('aria') },
+      { name: '03-old-oak.png', data: bytes('oak') },
+      { name: 'scene.json', data: bytes(JSON.stringify(scene)) },
+    ])
+    const pictures = await picturesFromFiles([new File([await zip.arrayBuffer()], 'x.zip')], async (src) => src)
+    expect(pictures.map(({ name, heroId }) => ({ name, heroId }))).toEqual([
+      { name: 'Aria', heroId: 'h1' },
+      { name: 'Old Oak', heroId: undefined },
+    ])
+  })
 })

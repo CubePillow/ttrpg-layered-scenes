@@ -16,6 +16,19 @@ export type ExportLayer = {
   /** Mirrored left to right in its own frame, before it is turned */
   flipped: boolean
   hidden: boolean
+  /** What it is, so an import of the ZIP knows it again: the background, a hero (by id) or an item */
+  kind?: 'background' | 'hero' | 'item'
+  heroId?: string
+}
+
+/** The file a layers ZIP keeps its scene in: each layer's file, name, kind and place, read back on import */
+export const SCENE_FILE = 'scene.json'
+
+export type SceneEntry = Pick<
+  ExportLayer,
+  'name' | 'kind' | 'heroId' | 'x' | 'y' | 'w' | 'h' | 'rotation' | 'flipped'
+> & {
+  file: string
 }
 
 type Size = { width: number; height: number }
@@ -106,14 +119,17 @@ export async function exportLayersZip(layers: ExportLayer[], size: Size, pixelSt
   const shown = layers.filter((l) => !l.hidden)
   const digits = String(shown.length).length
   const files: ZipFile[] = []
+  const entries: SceneEntry[] = []
   for (const [i, layer] of shown.entries()) {
     const canvas = await draw([layer], size, pixelStyle)
     const number = String(i + 1).padStart(Math.max(2, digits), '0')
-    files.push({
-      name: `${number}-${fileSafe(layer.name)}.png`,
-      data: new Uint8Array(await (await toBlob(canvas)).arrayBuffer()),
-    })
+    const file = `${number}-${fileSafe(layer.name)}.png`
+    files.push({ name: file, data: new Uint8Array(await (await toBlob(canvas)).arrayBuffer()) })
+    const { name, kind, heroId, x, y, w, h, rotation, flipped } = layer
+    entries.push({ file, name, kind, heroId, x, y, w, h, rotation, flipped })
   }
+  const scene = { app: 'ttrpg-layered-scenes', version: 1, ...size, pixelStyle, layers: entries }
+  files.push({ name: SCENE_FILE, data: new TextEncoder().encode(JSON.stringify(scene, null, 2)) })
   download(makeZip(files), `${baseName}-layers.zip`)
 }
 

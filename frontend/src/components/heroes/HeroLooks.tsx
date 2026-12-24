@@ -215,7 +215,17 @@ export default function HeroLooks({
       const pictures = await picturesFromFiles(files)
       if (pictures.length === 0) throw new Error('No picture found: choose PNG, JPEG or WebP files, or a layers ZIP.')
       let play = latest.current.play
-      for (const p of pictures) play = withProp(play, p.name, await storePicture(saveId, p.image), crypto.randomUUID())
+      for (const p of pictures) {
+        const pictureId = await storePicture(saveId, p.image)
+        // A picture named after a hero of the party becomes that hero's look, not an item
+        const party = latest.current.setup.party
+        const hero =
+          party.find((h) => h.id === p.heroId) ??
+          party.find((h) => h.name.trim().toLowerCase() === p.name.trim().toLowerCase())
+        play = hero
+          ? { ...(play ?? {}), heroLooks: { ...(play?.heroLooks ?? {}), [hero.id]: pictureId } }
+          : withProp(play, p.name, pictureId, crypto.randomUUID(), true)
+      }
       const next: Save = { ...latest.current, play }
       await storeSave(saveId, next)
       latest.current = next
