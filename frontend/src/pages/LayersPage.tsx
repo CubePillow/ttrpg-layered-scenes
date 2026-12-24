@@ -753,18 +753,25 @@ export default function LayersPage() {
    * or where it was dropped. Like a repaint, every layer is made ready again so a pixel story keeps one palette.
    */
   const [adding, setAdding] = useState<string | null>(null)
+  // While an asset goes in, the mouse shows it is busy, wherever it is on the page
+  useEffect(() => {
+    if (!adding) return
+    document.documentElement.classList.add('busy')
+    return () => document.documentElement.classList.remove('busy')
+  }, [adding])
   /**
    * The layers with assets put in front: a hero a third of the picture high, a prop the size it had where it was
    * cut, at the point given, or else standing on the bottom, side by side.
    */
   const withAssets = async (base: StageLayer[], assets: Asset[], at?: { x: number; y: number }) => {
-    const parts = [
-      ...base.map((l) => ({ name: l.name, image: l.source, id: l.sourceId })),
-      ...(await Promise.all(assets.map(async (a) => ({ name: a.name, image: await pictureData(a.pictureId) })))),
-    ]
-    const fresh = await stageLayers(parts, pixelStyle)
+    const added = await Promise.all(assets.map(async (a) => ({ name: a.name, image: await pictureData(a.pictureId) })))
+    // Pixel art: every layer again, so all share one grid and palette. Otherwise only the new ones are made ready:
+    // the layers already there stay as they are, so dropping one in is quick
+    const fresh = pixelStyle
+      ? await stageLayers([...base.map((l) => ({ name: l.name, image: l.source, id: l.sourceId })), ...added], true)
+      : [...base, ...(await stageLayers(added, false))]
     return fresh.map((l, i) => {
-      if (i < base.length) return placeAgain(l, moved(base[i]))
+      if (i < base.length) return pixelStyle ? placeAgain(l, moved(base[i])) : base[i]
       const k = i - base.length
       const scale = assets[k]?.kind === 'hero' ? 0.35 / l.h : 1
       const w = l.w * scale
@@ -928,6 +935,23 @@ export default function LayersPage() {
     void keepAct(next) // Kept at once, like a repaint, so the text and prompt follow
     // Keep a layer selected, so the side panel stays
     setSelected(next.length > 1 ? Math.min(index, next.length - 1) : null)
+  }
+
+  /**
+   * An item removed from "In this act" leaves the scene too: every layer of that name, or showing one of its
+   * pictures, goes at once (one Undo brings them back)
+   */
+  const removeAsset = (asset: Asset) => {
+    const gone = (l: StageLayer, i: number) =>
+      i > 0 && (l.name.toLowerCase() === asset.name.toLowerCase() || (!!l.asset && asset.pictures.includes(l.asset)))
+    const names = layers.filter(gone).map((l) => l.name)
+    if (names.length === 0) return
+    const next = layers
+      .filter((l, i) => !gone(l, i))
+      .map((l, i) => (i === 0 ? { ...l, removed: [...(l.removed ?? []), ...names] } : l))
+    commit(next)
+    void keepAct(next)
+    setSelected(null)
   }
 
   const chosen = selected !== null ? layers[selected] : undefined
@@ -1270,8 +1294,15 @@ export default function LayersPage() {
     if (next === 'repaint') window.setTimeout(() => document.getElementById('repaint')?.focus(), 0)
   }
   const pickToolRef = useRef(pickTool)
+  /** Delete or Backspace: the selected part if there is one, otherwise the selected layer (Undo brings it back) */
+  const deleteKey = () => {
+    if (shapes.length > 0) return void cutSelection('delete')
+    if (selected !== null && selected > 0 && !arrangeOnly && !naming) remove(selected)
+  }
+  const deleteKeyRef = useRef(deleteKey)
   useEffect(() => {
     pickToolRef.current = pickTool
+    deleteKeyRef.current = deleteKey
   })
   // V, E and R pick the tools, as in image editors, unless a text box has the keys
   useEffect(() => {
@@ -1281,6 +1312,11 @@ export default function LayersPage() {
       if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]')) return
       if (event.key === 'Escape') {
         setSelection(NO_SELECTION) // Esc drops the selection and changes nothing
+        return
+      }
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault()
+        deleteKeyRef.current()
         return
       }
       const found = TOOLS.find((t) => t.key === event.key.toLowerCase())
@@ -1351,13 +1387,8 @@ export default function LayersPage() {
     saveSoon()
   }
 
-  /** Delete or Backspace deletes the selected part; arrow keys nudge the selected layer, and Shift moves it further */
+  /** Arrow keys nudge the selected layer, and Shift moves it further (Delete is handled for the whole page) */
   const nudge = (event: KeyboardEvent) => {
-    if ((event.key === 'Delete' || event.key === 'Backspace') && shapes.length > 0) {
-      event.preventDefault()
-      void cutSelection('delete')
-      return
-    }
     if (selected === null || selected === 0) return
     const step = event.shiftKey ? 0.05 : 0.01
     const moves: Record<string, [number, number]> = {
@@ -1561,6 +1592,13 @@ export default function LayersPage() {
                 })
               }}
             >
+              {adding && (
+                // Putting an asset in takes a moment (in pixel art every layer is made again): a ring says so
+                <div className={styles.adding} role="status">
+                  <span className={styles.ring} aria-hidden="true" />
+                  Adding…
+                </div>
+              )}
               {layers.map((l, i) =>
                 l.hidden ? null : (
                   <Fragment key={l.name + i}>
@@ -1815,7 +1853,7 @@ export default function LayersPage() {
                             type="button"
                             className={`${styles.eye} ${styles.bin}`}
                             aria-label={`Delete ${l.name}`}
-                            title="Delete this layer"
+                            title="Delete this layer (Delete key)"
                             onClick={() => remove(i)}
                           >
                             <TrashIcon />
@@ -1973,6 +2011,7 @@ export default function LayersPage() {
             scenePictures={layers.flatMap((l) => (l.hidden || !l.asset ? [] : [l.asset]))}
             useHint={!arrangeOnly ? 'Drag into the scene, or click to add it.' : undefined}
             onUse={!arrangeOnly ? (asset) => void addAsset(asset) : undefined}
+            onForgetInAct={!arrangeOnly ? removeAsset : undefined}
             adding={adding}
           />
         )}
@@ -2060,7 +2099,11 @@ export default function LayersPage() {
                   // Back here with layers: the two ways on, side by side, said in a line
                   <span className={styles.choice}>
                     <span className={styles.hint}>Split again, or keep the current split?</span>
-                    <Button onClick={() => setNaming(false)} disabled={splitting} title="Back to the layers as they are, with your edits">
+                    <Button
+                      onClick={() => setNaming(false)}
+                      disabled={splitting}
+                      title="Back to the layers as they are, with your edits"
+                    >
                       Keep current split
                     </Button>
                     <Button
