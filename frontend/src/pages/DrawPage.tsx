@@ -76,11 +76,13 @@ export default function DrawPage() {
    * Assets the act names (a hero, a kept cat) are not drawn again: the scene is drawn without them and they are put
    * in from the assets on the layers page, as they look there. A player can click one to have it drawn anyway.
    */
-  const [drawAnyway, setDrawAnyway] = useState<string[]>([])
+  // Use asset or Draw new, as chosen; by default a kept asset is used and an imported one is drawn new
+  const [useChoice, setUseChoice] = useState<Record<string, boolean>>({})
+  const uses = (a: Asset) => useChoice[a.id] ?? !a.imported
   const named = forText(library(save), actText)
     .filter((a) => a.mentioned)
     .map((a) => a.asset)
-  const leftOut = named.filter((a) => !drawAnyway.includes(a.id))
+  const leftOut = named.filter(uses)
   const painted = (text: string) => withoutAssets(text, leftOut)
   const paintExtras = leftOut.some((a) => a.kind === 'hero') ? [...extras, NO_PEOPLE] : extras
   /** Every word the painter would read comes from the assets: there is no scene left to draw */
@@ -421,9 +423,8 @@ export default function DrawPage() {
                   <div className={styles.leftOut}>
                     <span className={styles.small}>From assets:</span>
                     {named.map((a) => {
-                      const use = !drawAnyway.includes(a.id)
-                      const pick = (next: boolean) =>
-                        setDrawAnyway((now) => (next ? now.filter((id) => id !== a.id) : [...now, a.id]))
+                      const use = uses(a)
+                      const pick = (next: boolean) => setUseChoice((now) => ({ ...now, [a.id]: next }))
                       return (
                         <span key={a.id} className={styles.choice} role="radiogroup" aria-label={a.name}>
                           <strong>{a.name}</strong>

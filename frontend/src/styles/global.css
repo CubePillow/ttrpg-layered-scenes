@@ -57,3 +57,9 @@ a {
 body {
   padding-bottom: 48px;
 }
+
+/* Something is being made (an asset going into the scene): the mouse shows it, everywhere on the page */
+html.busy,
+html.busy * {
+  cursor: progress !important;
+}

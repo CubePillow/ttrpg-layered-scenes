@@ -1032,3 +1032,33 @@
   align-items: center;
   gap: 8px;
 }
+
+/* While an asset is put into the scene: a turning ring in the middle */
+.adding {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  background: rgb(0 0 0 / 25%);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.ring {
+  width: 36px;
+  height: 36px;
+  border: 4px solid rgb(255 255 255 / 30%);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: turn 0.8s linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}

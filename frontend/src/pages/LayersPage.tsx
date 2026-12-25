@@ -42,8 +42,9 @@ import { settingsOf, withSettings, type Settings } from '../data/settings'
 import { editStory, splitStory, storyText, type StoryPiece } from '../data/story'
 import { exportLayersZip, exportScenePng, fileSafe, pictureSize } from '../data/exportScene'
 import { keptImage, rubAt, shownImage, startRubbing, type Rubbing } from '../data/eraser'
-import { forText, isMentioned, library, textWords, withProp, type Asset } from '../data/assets'
+import { library, withProp, type Asset } from '../data/assets'
 import HeroLooks from '../components/heroes/HeroLooks'
+import { sceneFromZip } from '../data/importAssets'
 import { resizedBox, rotatedBy } from '../data/layerTransform'
 import { apply, frameBounds, frameChange, placeLike, type Frame, type Point } from '../data/affine'
 import { bakeSelection, previewSelection, selectionOutline, type Shape } from '../data/layerCut'
@@ -753,18 +754,25 @@ export default function LayersPage() {
    * or where it was dropped. Like a repaint, every layer is made ready again so a pixel story keeps one palette.
    */
   const [adding, setAdding] = useState<string | null>(null)
+  // While an asset goes in, the mouse shows it is busy, wherever it is on the page
+  useEffect(() => {
+    if (!adding) return
+    document.documentElement.classList.add('busy')
+    return () => document.documentElement.classList.remove('busy')
+  }, [adding])
   /**
    * The layers with assets put in front: a hero a third of the picture high, a prop the size it had where it was
    * cut, at the point given, or else standing on the bottom, side by side.
    */
   const withAssets = async (base: StageLayer[], assets: Asset[], at?: { x: number; y: number }) => {
-    const parts = [
-      ...base.map((l) => ({ name: l.name, image: l.source, id: l.sourceId })),
-      ...(await Promise.all(assets.map(async (a) => ({ name: a.name, image: await pictureData(a.pictureId) })))),
-    ]
-    const fresh = await stageLayers(parts, pixelStyle)
+    const added = await Promise.all(assets.map(async (a) => ({ name: a.name, image: await pictureData(a.pictureId) })))
+    // Pixel art: every layer again, so all share one grid and palette. Otherwise only the new ones are made ready:
+    // the layers already there stay as they are, so dropping one in is quick
+    const fresh = pixelStyle
+      ? await stageLayers([...base.map((l) => ({ name: l.name, image: l.source, id: l.sourceId })), ...added], true)
+      : [...base, ...(await stageLayers(added, false))]
     return fresh.map((l, i) => {
-      if (i < base.length) return placeAgain(l, moved(base[i]))
+      if (i < base.length) return pixelStyle ? placeAgain(l, moved(base[i])) : base[i]
       const k = i - base.length
       const scale = assets[k]?.kind === 'hero' ? 0.35 / l.h : 1
       const w = l.w * scale
@@ -817,27 +825,14 @@ export default function LayersPage() {
     placedFor.current = key
     const have = new Set(layers.map((l) => l.name.toLowerCase()))
     const deleted = new Set((layers[0].removed ?? []).map((n) => n.toLowerCase()))
-    // What the painter read, without the notes on deleted layers ("tree: removed")
-    const drew = textWords(picked.prompt.replace(/[^,.]*: removed/g, ''))
-    // The picture of a folder chosen on the drawing page, by the folder's name (its id changes if it was kept anew)
+    // Only the assets chosen as "Use asset" on the drawing page go in: they were left out of the picture. One drawn
+    // new is in the picture already (and split out of it), and an imported one waits in the assets
     const all = library(save)
-    const chosen = new Map(
-      (picked.assets ?? []).flatMap((c) => {
-        const name = all.find((a) => a.id === c.id || a.pictures.includes(c.pictureId))?.name.toLowerCase()
-        return name ? [[name, c.pictureId] as const] : []
-      }),
-    )
-    // What the drawing has is what its prompt asked for: an asset drawn new is in the picture (and split out of
-    // it), so the kept one does not go in too; one left out of the prompt goes in from the assets
-    const missing = forText(all, actText)
-      .filter(({ mentioned }) => mentioned)
-      .map(({ asset }) => asset)
-      .filter((a) => !have.has(a.name.toLowerCase()) && !deleted.has(a.name.toLowerCase()))
-      .filter((a) => !isMentioned(a, drew))
-      .map((a) => {
-        const p = chosen.get(a.name.toLowerCase())
-        return p && a.pictures.includes(p) ? { ...a, pictureId: p } : a
-      })
+    const missing = (picked.assets ?? []).flatMap((c) => {
+      const a = all.find((x) => x.id === c.id || x.pictures.includes(c.pictureId))
+      if (!a || have.has(a.name.toLowerCase()) || deleted.has(a.name.toLowerCase())) return []
+      return [a.pictures.includes(c.pictureId) ? { ...a, pictureId: c.pictureId } : a]
+    })
     if (missing.length === 0) return
     void withAssets(layers, missing)
       .then((next) => {
@@ -928,6 +923,23 @@ export default function LayersPage() {
     void keepAct(next) // Kept at once, like a repaint, so the text and prompt follow
     // Keep a layer selected, so the side panel stays
     setSelected(next.length > 1 ? Math.min(index, next.length - 1) : null)
+  }
+
+  /**
+   * An item removed from "In this act" leaves the scene too: every layer of that name, or showing one of its
+   * pictures, goes at once (one Undo brings them back)
+   */
+  const removeAsset = (asset: Asset) => {
+    const gone = (l: StageLayer, i: number) =>
+      i > 0 && (l.name.toLowerCase() === asset.name.toLowerCase() || (!!l.asset && asset.pictures.includes(l.asset)))
+    const names = layers.filter(gone).map((l) => l.name)
+    if (names.length === 0) return
+    const next = layers
+      .filter((l, i) => !gone(l, i))
+      .map((l, i) => (i === 0 ? { ...l, removed: [...(l.removed ?? []), ...names] } : l))
+    commit(next)
+    void keepAct(next)
+    setSelected(null)
   }
 
   const chosen = selected !== null ? layers[selected] : undefined
@@ -1133,6 +1145,42 @@ export default function LayersPage() {
   }
 
   /** Saves the scene as one PNG, or every shown layer as its own PNG in a ZIP, named after the story and the act */
+  /**
+   * A layers ZIP exported earlier becomes this act's scene again: every layer where it was (its full-size picture
+   * is cut to its content, so place, size, turn and flip come back as exported). Undo brings the old scene back
+   */
+  const sceneInput = useRef<HTMLInputElement>(null)
+  const [restoring, setRestoring] = useState(false)
+  const importScene = async (file: File) => {
+    if (restoring || layers.length === 0) return
+    setRestoring(true)
+    setError(null)
+    try {
+      const read = await sceneFromZip(file)
+      const background = read.find((l) => l.kind === 'background')
+      const rest = read.filter((l) => l !== background)
+      if (rest.length === 0 && !background) throw new Error('No layers found in this ZIP.')
+      // Without a background in the ZIP, the act's own stays
+      const back = background ?? { name: layers[0].name, image: layers[0].source }
+      const made = await stageLayers(
+        [back, ...rest].map(({ name, image }) => ({ name, image })),
+        pixelStyle,
+      )
+      const looks = save?.play?.heroLooks ?? {}
+      const next = made.map((l, i) => {
+        if (i === 0) return { ...l, x: 0, y: 0, w: 1, h: 1, start: { x: 0, y: 0, w: 1, h: 1 } }
+        const heroId = rest[i - 1]?.heroId
+        return heroId && looks[heroId] ? { ...l, asset: looks[heroId] } : l
+      })
+      commit(next)
+      void keepAct(next)
+      setSelected(null)
+    } catch (failure) {
+      setError(`The scene could not be imported: ${(failure as Error).message}`)
+    }
+    setRestoring(false)
+  }
+
   const exportAs = async (kind: 'scene' | 'layers') => {
     if (exporting || layers.length === 0) return
     setExporting(kind)
@@ -1144,7 +1192,17 @@ export default function LayersPage() {
       if (kind === 'scene') {
         await exportScenePng(layers, size, pixelStyle, baseName)
       } else {
-        await exportLayersZip(layers, size, pixelStyle, baseName)
+        // Each layer says what it is, so the ZIP can be imported again as the background, heroes and items
+        const looks = Object.entries(save?.play?.heroLooks ?? {})
+        const party = save?.setup.party ?? []
+        const marked = layers.map((l, i) => {
+          const heroId =
+            looks.find(([, picture]) => picture === l.asset)?.[0] ??
+            party.find((h) => h.name.toLowerCase() === l.name.toLowerCase())?.id
+          const kind = i === 0 ? ('background' as const) : heroId ? ('hero' as const) : ('item' as const)
+          return { ...l, kind, ...(i > 0 && heroId ? { heroId } : {}) }
+        })
+        await exportLayersZip(marked, size, pixelStyle, baseName)
       }
     } catch {
       setError('The export did not work. Please try again.')
@@ -1270,8 +1328,15 @@ export default function LayersPage() {
     if (next === 'repaint') window.setTimeout(() => document.getElementById('repaint')?.focus(), 0)
   }
   const pickToolRef = useRef(pickTool)
+  /** Delete or Backspace: the selected part if there is one, otherwise the selected layer (Undo brings it back) */
+  const deleteKey = () => {
+    if (shapes.length > 0) return void cutSelection('delete')
+    if (selected !== null && selected > 0 && !arrangeOnly && !naming) remove(selected)
+  }
+  const deleteKeyRef = useRef(deleteKey)
   useEffect(() => {
     pickToolRef.current = pickTool
+    deleteKeyRef.current = deleteKey
   })
   // V, E and R pick the tools, as in image editors, unless a text box has the keys
   useEffect(() => {
@@ -1281,6 +1346,11 @@ export default function LayersPage() {
       if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]')) return
       if (event.key === 'Escape') {
         setSelection(NO_SELECTION) // Esc drops the selection and changes nothing
+        return
+      }
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault()
+        deleteKeyRef.current()
         return
       }
       const found = TOOLS.find((t) => t.key === event.key.toLowerCase())
@@ -1351,13 +1421,8 @@ export default function LayersPage() {
     saveSoon()
   }
 
-  /** Delete or Backspace deletes the selected part; arrow keys nudge the selected layer, and Shift moves it further */
+  /** Arrow keys nudge the selected layer, and Shift moves it further (Delete is handled for the whole page) */
   const nudge = (event: KeyboardEvent) => {
-    if ((event.key === 'Delete' || event.key === 'Backspace') && shapes.length > 0) {
-      event.preventDefault()
-      void cutSelection('delete')
-      return
-    }
     if (selected === null || selected === 0) return
     const step = event.shiftKey ? 0.05 : 0.01
     const moves: Record<string, [number, number]> = {
@@ -1500,6 +1565,31 @@ export default function LayersPage() {
             >
               {exporting === 'layers' ? 'Saving…' : '⤓ Layers'}
             </button>
+            {!arrangeOnly && (
+              <>
+                <button
+                  type="button"
+                  className={styles.tb}
+                  onClick={() => sceneInput.current?.click()}
+                  disabled={restoring}
+                  title="Bring back a scene saved with ⤓ Layers: every layer where it was. Undo takes it back"
+                >
+                  {restoring ? 'Importing…' : '⤒ Scene'}
+                </button>
+                <input
+                  ref={sceneInput}
+                  type="file"
+                  accept=".zip,application/zip"
+                  hidden
+                  aria-label="Import a scene ZIP"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0]
+                    event.target.value = ''
+                    if (file) void importScene(file)
+                  }}
+                />
+              </>
+            )}
           </div>
         </div>
         <div className={`${styles.work} ${arrangeOnly ? styles.noRail : ''}`}>
@@ -1561,6 +1651,13 @@ export default function LayersPage() {
                 })
               }}
             >
+              {adding && (
+                // Putting an asset in takes a moment (in pixel art every layer is made again): a ring says so
+                <div className={styles.adding} role="status">
+                  <span className={styles.ring} aria-hidden="true" />
+                  Adding…
+                </div>
+              )}
               {layers.map((l, i) =>
                 l.hidden ? null : (
                   <Fragment key={l.name + i}>
@@ -1815,7 +1912,7 @@ export default function LayersPage() {
                             type="button"
                             className={`${styles.eye} ${styles.bin}`}
                             aria-label={`Delete ${l.name}`}
-                            title="Delete this layer"
+                            title="Delete this layer (Delete key)"
                             onClick={() => remove(i)}
                           >
                             <TrashIcon />
@@ -1973,6 +2070,7 @@ export default function LayersPage() {
             scenePictures={layers.flatMap((l) => (l.hidden || !l.asset ? [] : [l.asset]))}
             useHint={!arrangeOnly ? 'Drag into the scene, or click to add it.' : undefined}
             onUse={!arrangeOnly ? (asset) => void addAsset(asset) : undefined}
+            onForgetInAct={!arrangeOnly ? removeAsset : undefined}
             adding={adding}
           />
         )}
@@ -2060,7 +2158,11 @@ export default function LayersPage() {
                   // Back here with layers: the two ways on, side by side, said in a line
                   <span className={styles.choice}>
                     <span className={styles.hint}>Split again, or keep the current split?</span>
-                    <Button onClick={() => setNaming(false)} disabled={splitting} title="Back to the layers as they are, with your edits">
+                    <Button
+                      onClick={() => setNaming(false)}
+                      disabled={splitting}
+                      title="Back to the layers as they are, with your edits"
+                    >
                       Keep current split
                     </Button>
                     <Button
