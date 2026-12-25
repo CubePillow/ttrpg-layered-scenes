@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { makeZip } from './exportScene'
-import { nameOfFile, picturesFromFiles, readZip } from './importAssets'
+import { nameOfFile, picturesFromFiles, readZip, sceneFromZip } from './importAssets'
 
 const bytes = (text: string) => new TextEncoder().encode(text)
 
@@ -59,6 +59,35 @@ describe('importing assets', () => {
     expect(pictures.map(({ name, heroId }) => ({ name, heroId }))).toEqual([
       { name: 'Aria', heroId: 'h1' },
       { name: 'Old Oak', heroId: undefined },
+    ])
+  })
+
+  it('reads a scene ZIP back in its order, background and heroes marked, or by file order without a scene file', async () => {
+    const at = { x: 0, y: 0, w: 1, h: 1, rotation: 0, flipped: false }
+    const scene = {
+      layers: [
+        { file: '01-sky.png', name: 'Sky', kind: 'background', ...at },
+        { file: '02-aria.png', name: 'Aria', kind: 'hero', heroId: 'h1', ...at },
+      ],
+    }
+    const zip = makeZip([
+      { name: '02-aria.png', data: bytes('aria') },
+      { name: '01-sky.png', data: bytes('sky') },
+      { name: 'scene.json', data: bytes(JSON.stringify(scene)) },
+    ])
+    const read = await sceneFromZip(new File([await zip.arrayBuffer()], 'x.zip'))
+    expect(read.map(({ name, kind, heroId }) => ({ name, kind, heroId }))).toEqual([
+      { name: 'Sky', kind: 'background', heroId: undefined },
+      { name: 'Aria', kind: 'hero', heroId: 'h1' },
+    ])
+    const plain = makeZip([
+      { name: '02-tree.png', data: bytes('t') },
+      { name: '01-background.png', data: bytes('b') },
+    ])
+    const old = await sceneFromZip(new File([await plain.arrayBuffer()], 'y.zip'))
+    expect(old.map((l) => [l.name, l.kind])).toEqual([
+      ['background', 'background'],
+      ['tree', undefined],
     ])
   })
 })

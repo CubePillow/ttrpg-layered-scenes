@@ -143,3 +143,46 @@ export async function picturesFromFiles(
   }
   return out
 }
+
+/** A layer of an exported scene, read back whole (full picture size, so it lines up where it was) */
+export type SceneLayer = { name: string; image: string; kind?: 'background' | 'hero' | 'item'; heroId?: string }
+
+/**
+ * The layers of a layers ZIP exported by this app, back to front, each its full-size picture: stacked again they
+ * make the scene as it was exported. The scene file gives names and kinds; without one, file names and their order do
+ */
+export async function sceneFromZip(file: File): Promise<SceneLayer[]> {
+  const inside = await readZip(new Uint8Array(await file.arrayBuffer()))
+  const byName = new Map(inside.map((f) => [f.name.split('/').pop()!, f]))
+  const scene = byName.get(SCENE_FILE)
+  let entries: SceneEntry[] = []
+  try {
+    if (scene) entries = JSON.parse(new TextDecoder().decode(scene.data)).layers ?? []
+  } catch {
+    entries = []
+  }
+  const order =
+    entries.length > 0
+      ? entries.filter((e) => byName.has(e.file))
+      : [...byName.keys()]
+          .filter((n) => PICTURE.test(n))
+          .sort()
+          .map((n): SceneEntry => ({
+            file: n,
+            name: nameOfFile(n),
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+            rotation: 0,
+            flipped: false,
+          }))
+  const out: SceneLayer[] = []
+  for (const e of order) {
+    const data = byName.get(e.file)!.data
+    const image = await dataUrl(new Blob([data as BlobPart], { type: typeOf(e.file) }))
+    const kind = e.kind ?? (e.name.toLowerCase() === 'background' ? 'background' : undefined)
+    out.push({ name: e.name, image, ...(kind ? { kind } : {}), ...(e.heroId ? { heroId: e.heroId } : {}) })
+  }
+  return out
+}

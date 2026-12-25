@@ -44,6 +44,7 @@ import { exportLayersZip, exportScenePng, fileSafe, pictureSize } from '../data/
 import { keptImage, rubAt, shownImage, startRubbing, type Rubbing } from '../data/eraser'
 import { library, withProp, type Asset } from '../data/assets'
 import HeroLooks from '../components/heroes/HeroLooks'
+import { sceneFromZip } from '../data/importAssets'
 import { resizedBox, rotatedBy } from '../data/layerTransform'
 import { apply, frameBounds, frameChange, placeLike, type Frame, type Point } from '../data/affine'
 import { bakeSelection, previewSelection, selectionOutline, type Shape } from '../data/layerCut'
@@ -1144,6 +1145,42 @@ export default function LayersPage() {
   }
 
   /** Saves the scene as one PNG, or every shown layer as its own PNG in a ZIP, named after the story and the act */
+  /**
+   * A layers ZIP exported earlier becomes this act's scene again: every layer where it was (its full-size picture
+   * is cut to its content, so place, size, turn and flip come back as exported). Undo brings the old scene back
+   */
+  const sceneInput = useRef<HTMLInputElement>(null)
+  const [restoring, setRestoring] = useState(false)
+  const importScene = async (file: File) => {
+    if (restoring || layers.length === 0) return
+    setRestoring(true)
+    setError(null)
+    try {
+      const read = await sceneFromZip(file)
+      const background = read.find((l) => l.kind === 'background')
+      const rest = read.filter((l) => l !== background)
+      if (rest.length === 0 && !background) throw new Error('No layers found in this ZIP.')
+      // Without a background in the ZIP, the act's own stays
+      const back = background ?? { name: layers[0].name, image: layers[0].source }
+      const made = await stageLayers(
+        [back, ...rest].map(({ name, image }) => ({ name, image })),
+        pixelStyle,
+      )
+      const looks = save?.play?.heroLooks ?? {}
+      const next = made.map((l, i) => {
+        if (i === 0) return { ...l, x: 0, y: 0, w: 1, h: 1, start: { x: 0, y: 0, w: 1, h: 1 } }
+        const heroId = rest[i - 1]?.heroId
+        return heroId && looks[heroId] ? { ...l, asset: looks[heroId] } : l
+      })
+      commit(next)
+      void keepAct(next)
+      setSelected(null)
+    } catch (failure) {
+      setError(`The scene could not be imported: ${(failure as Error).message}`)
+    }
+    setRestoring(false)
+  }
+
   const exportAs = async (kind: 'scene' | 'layers') => {
     if (exporting || layers.length === 0) return
     setExporting(kind)
@@ -1528,6 +1565,31 @@ export default function LayersPage() {
             >
               {exporting === 'layers' ? 'Saving…' : '⤓ Layers'}
             </button>
+            {!arrangeOnly && (
+              <>
+                <button
+                  type="button"
+                  className={styles.tb}
+                  onClick={() => sceneInput.current?.click()}
+                  disabled={restoring}
+                  title="Bring back a scene saved with ⤓ Layers: every layer where it was. Undo takes it back"
+                >
+                  {restoring ? 'Importing…' : '⤒ Scene'}
+                </button>
+                <input
+                  ref={sceneInput}
+                  type="file"
+                  accept=".zip,application/zip"
+                  hidden
+                  aria-label="Import a scene ZIP"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0]
+                    event.target.value = ''
+                    if (file) void importScene(file)
+                  }}
+                />
+              </>
+            )}
           </div>
         </div>
         <div className={`${styles.work} ${arrangeOnly ? styles.noRail : ''}`}>
